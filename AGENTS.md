@@ -69,8 +69,9 @@ source .html
 Generation is two steps: `codegen::program(template)` produces the program
 with a marker where the snapshot goes, and `codegen::merge(program, state)`
 fills it in. All three depend only on the template, so `Renderer` caches
-compiled scripts (keyed by normalized source), parsed expressions (keyed by
-source), and the program (keyed by `Template` equality) across renders;
+compiled scripts (keyed by raw source), expressions (keyed by source, with
+each script's function-merged copies cached alongside it), and the program
+(keyed by `Template` equality) across renders;
 per-request data never enters a cache and locks are held only for lookups.
 
 ## Module map

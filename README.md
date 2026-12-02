@@ -314,12 +314,12 @@ Measured using [`examples/bench.rs`](examples/bench.rs), which parses the templa
 
 | Mode                                                  | Avg Latency      | Throughput          |
 | ----------------------------------------------------- | ---------------- | ------------------- |
-| `Renderer::render` (SSR only)                         | **42.29 µs/op** | **23,646 renders/s** |
-| `Renderer::render_hydrated` (SSR + JS client codegen) | **64.52 µs/op** | **15,499 renders/s** |
+| `Renderer::render` (SSR only)                         | **18.44 µs/op** | **54,217 renders/s** |
+| `Renderer::render_hydrated` (SSR + JS client codegen) | **36.71 µs/op** | **27,239 renders/s** |
 
 _Actual throughput varies with template size, Rhai expression complexity, and network I/O if `fetch()` is used._
 
-The `<script>` block is lowered once to Rhai **Grain** bytecode (`rhai/grain`) and run on its VM, which removes the AST walk from the per-request path. Template expressions stay on the AST interpreter on purpose: they are tiny, and lowering each one per render cost more than interpreting it (measured on this page, ~2.5 µs vs ~1.7 µs for six expressions).
+The `<script>` block is normalized and lowered once to Rhai **Grain** bytecode (`rhai/grain`) and run on its VM, which removes the AST walk from the per-request path. Each template expression is also merged with the script's functions only once and cached with the script. Template expressions stay on the AST interpreter on purpose: they are tiny, and lowering each one per render cost more than interpreting it (measured on this page, ~2.5 µs vs ~1.7 µs for six expressions).
 
 ## Project Layout
 

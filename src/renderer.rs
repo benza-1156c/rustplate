@@ -14,13 +14,13 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-/// Compiled template expressions.
+/// Compiled expressions keyed by source.
 ///
-/// Every `{{ expr }}`, `@if` condition and `@for` iterable is parsed once per
-/// render (or once per prepared template) and reused across loop iterations.
-/// The cache belongs to one render, so the renderer stays `Sync` and one
-/// request can never observe another request's code.
-type ExprCache = HashMap<String, AST>;
+/// Every `{{ expr }}`, `@if` condition and `@for` iterable is compiled once
+/// per renderer. Entries are shared through an `Arc`, so evaluation never
+/// holds the cache lock; a script's merged copies live with its
+/// [`CompiledScript`] instead.
+type ExprCache = HashMap<String, Arc<AST>>;
 
 /// Loads data for a template that calls `fetch("...")` in its `<script>` block.
 ///
@@ -220,13 +220,13 @@ impl RendererBuilder {
 /// render with this structure.
 pub struct Renderer {
     engine: Engine,
-    /// Compiled expressions, keyed by source. Compiling does not depend on
-    /// the template, so this survives across renders; each render folds the
-    /// template's functions into a copy before running it.
-    expressions: Mutex<HashMap<String, AST>>,
-    /// Compiled `<script>` bodies, keyed by normalized source. A script only
-    /// changes when the template does, so repeat renders skip compilation.
-    /// Both the AST (for its function definitions) and the bytecode are kept.
+    /// Expressions without script functions, keyed by source. Compiling does
+    /// not depend on the template, so this survives across renders.
+    expressions: Mutex<ExprCache>,
+    /// Compiled `<script>` bodies, keyed by raw source. A script only changes
+    /// when the template does, so repeat renders skip normalization and
+    /// compilation. Both the AST (for its function definitions) and the
+    /// bytecode are kept.
     scripts: Mutex<HashMap<String, Arc<CompiledScript>>>,
     /// Generated client programs, keyed by template equality. Bounded, because
     /// a server usually renders a handful of templates.
@@ -240,11 +240,15 @@ const CACHE_LIMIT: usize = 128;
 /// A `<script>` body, compiled once per renderer: the AST keeps the function
 /// definitions that template expressions are merged with, and the bytecode is
 /// what actually runs. Executing only borrows the bytecode, so one copy
-/// serves every render.
+/// serves every render. Merged expressions live with it for the same reason.
 struct CompiledScript {
     /// Only the function definitions, with statements cleared.
     functions: AST,
     program: Program<'static>,
+    /// Expressions from this script's templates, already merged with
+    /// `functions`. Merging clones the function library, so it belongs here
+    /// rather than in the per-render path.
+    expressions: Mutex<ExprCache>,
 }
 
 impl CompiledScript {
@@ -261,6 +265,18 @@ impl CompiledScript {
 /// Lower an AST to bytecode for the grain VM.
 fn to_program(ast: &AST) -> Program<'static> {
     Compiler::new().compile(ast)
+}
+
+/// Keep an expression for reuse, evicting the oldest entry when the cache is
+/// full. A server renders a handful of templates, so an evicted expression is
+/// simply compiled again if it comes back.
+fn remember_expression(cache: &mut ExprCache, source: &str, expression: Arc<AST>) {
+    if cache.len() >= CACHE_LIMIT {
+        if let Some(oldest) = cache.keys().next().cloned() {
+            cache.remove(&oldest);
+        }
+    }
+    cache.insert(source.to_owned(), expression);
 }
 
 impl Default for Renderer {
@@ -287,7 +303,7 @@ impl Renderer {
     pub fn render(&self, template: &Template, data: &Value) -> Result<String, RenderError> {
         // Nothing here needs the state snapshot: skip the JSON conversion
         // and drop the scope as soon as the markup is done.
-        self.render_body(template, data, &mut ExprCache::new(), false)
+        self.render_body(template, data, false)
             .map(|(html, _)| html)
     }
 
@@ -306,8 +322,7 @@ impl Renderer {
         template: &Template,
         data: &Value,
     ) -> Result<Hydrated, RenderError> {
-        let mut cache = ExprCache::new();
-        let (body, state) = self.render_body(template, data, &mut cache, true)?;
+        let (body, state) = self.render_body(template, data, true)?;
         let state = state.expect("hydration keeps the state snapshot");
         let program = self.hydration_program(template)?;
 
@@ -350,7 +365,6 @@ impl Renderer {
         &self,
         template: &Template,
         data: &Value,
-        cache: &mut ExprCache,
         keep_state: bool,
     ) -> Result<(String, Option<Value>), RenderError> {
         let mut scope = Scope::new();
@@ -359,13 +373,12 @@ impl Renderer {
         // script AST. `clear_statements` keeps only those definitions, so each
         // template expression can be merged with them and call user helpers
         // without re-running any script side effects.
-        let mut functions = None;
+        let mut compiled_script = None;
         if let Some(script) = &template.script {
-            if let Some(diagnostic) = script::reject_removed_syntax(&script.code) {
-                return Err(script_diagnostic(script, diagnostic));
-            }
-
-            let normalized = script::normalize(&script.code);
+            // Key on the raw source. Normalizing is a full scan of the script,
+            // so doing it just to look the entry up would cost more than the
+            // cache saves.
+            let source = &script.code;
             // The compiled script is shared: cloning the `Arc` keeps it alive
             // for this render without copying the bytecode or holding the lock
             // while the VM runs.
@@ -374,9 +387,13 @@ impl Renderer {
                     .scripts
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                match cache.get(&normalized) {
+                match cache.get(source) {
                     Some(compiled) => Arc::clone(compiled),
                     None => {
+                        if let Some(diagnostic) = script::reject_removed_syntax(source) {
+                            return Err(script_diagnostic(script, diagnostic));
+                        }
+                        let normalized = script::normalize(source);
                         let ast = self
                             .engine
                             .compile(&normalized)
@@ -392,8 +409,9 @@ impl Renderer {
                         let compiled = Arc::new(CompiledScript {
                             functions: CompiledScript::functions_from(&ast),
                             program: to_program(&ast),
+                            expressions: Mutex::new(ExprCache::new()),
                         });
-                        cache.insert(normalized, Arc::clone(&compiled));
+                        cache.insert(source.clone(), Arc::clone(&compiled));
                         compiled
                     }
                 }
@@ -403,7 +421,7 @@ impl Renderer {
                 .run_with_scope(&mut scope, &compiled.program)
                 .map_err(|error| script_error(script, error))?;
 
-            functions = Some(compiled.functions.clone());
+            compiled_script = Some(compiled);
         }
 
         // Snapshot the script scope before rendering. Hydration starts from
@@ -420,8 +438,7 @@ impl Renderer {
             &template.nodes,
             &mut scope,
             &mut output,
-            functions.as_ref(),
-            cache,
+            compiled_script.as_deref(),
         )?;
 
         Ok((output, state))
@@ -431,68 +448,68 @@ impl Renderer {
         &self,
         expr: &Expr,
         scope: &mut Scope,
-        functions: Option<&AST>,
-        cache: &mut ExprCache,
+        script: Option<&CompiledScript>,
     ) -> Result<Dynamic, RenderError> {
-        let expression = match cache.get(&expr.source) {
-            Some(expression) => expression,
-            None => {
-                self.compile_expression(expr, functions, cache)?;
-                cache
-                    .get(&expr.source)
-                    .expect("compile_expression inserted it above")
-            }
+        let expression = match script {
+            Some(script) => self.script_expression(script, expr)?,
+            None => self.expression(expr)?,
         };
 
         self.engine
-            .eval_ast_with_scope::<Dynamic>(scope, expression)
+            .eval_ast_with_scope::<Dynamic>(scope, &expression)
             .map_err(|error| RenderError::expression_error(expr, error.to_string()))
     }
 
-    /// Compile an expression the first time this render asks for it, folding
-    /// in the script functions and keeping the result for the rest of the
-    /// render.
-    fn compile_expression(
-        &self,
-        expr: &Expr,
-        functions: Option<&AST>,
-        cache: &mut ExprCache,
-    ) -> Result<(), RenderError> {
-        let expression = {
-            let shared = self
-                .expressions
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .get(&expr.source)
-                .cloned();
-            match shared {
-                Some(expression) => expression,
-                None => {
-                    let expression = self
-                        .engine
-                        .compile_expression(&expr.source)
-                        .map_err(|error| RenderError::expression_error(expr, error.to_string()))?;
-                    let mut shared = self
-                        .expressions
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    if shared.len() < CACHE_LIMIT {
-                        shared.insert(expr.source.clone(), expression.clone());
-                    }
-                    expression
-                }
-            }
-        };
+    /// Compile an expression without script functions, once per renderer.
+    fn expression(&self, expr: &Expr) -> Result<Arc<AST>, RenderError> {
+        if let Some(expression) = self
+            .expressions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&expr.source)
+            .cloned()
+        {
+            return Ok(expression);
+        }
 
-        // Script functions are merged in so `{{ label(count) }}` can call
-        // them without re-running the script body. Without them the cached
-        // AST is already the whole expression.
-        let compiled = match functions {
-            Some(functions) => functions.merge(&expression),
-            None => expression,
-        };
-        cache.insert(expr.source.clone(), compiled);
-        Ok(())
+        let expression = Arc::new(
+            self.engine
+                .compile_expression(&expr.source)
+                .map_err(|error| RenderError::expression_error(expr, error.to_string()))?,
+        );
+        let mut shared = self
+            .expressions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        remember_expression(&mut shared, &expr.source, Arc::clone(&expression));
+        Ok(expression)
+    }
+
+    /// An expression already merged with the script's functions. Merging
+    /// clones the function library, so it is cached with the compiled script.
+    fn script_expression(
+        &self,
+        script: &CompiledScript,
+        expr: &Expr,
+    ) -> Result<Arc<AST>, RenderError> {
+        if let Some(expression) = script
+            .expressions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&expr.source)
+            .cloned()
+        {
+            return Ok(expression);
+        }
+
+        let expression = self.expression(expr)?;
+        let merged = Arc::new(script.functions.merge(&expression));
+        let mut shared = script
+            .expressions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        remember_expression(&mut shared, &expr.source, Arc::clone(&merged));
+        Ok(merged)
     }
 
     fn render_nodes(
@@ -500,9 +517,7 @@ impl Renderer {
         nodes: &[Node],
         scope: &mut Scope,
         output: &mut String,
-        functions: Option<&AST>,
-
-        cache: &mut ExprCache,
+        script: Option<&CompiledScript>,
     ) -> Result<(), RenderError> {
         for node in nodes {
             match node {
@@ -515,7 +530,7 @@ impl Renderer {
                 }
 
                 Node::Interpolation { expr, raw } => {
-                    let value = self.eval(expr, scope, functions, cache)?;
+                    let value = self.eval(expr, scope, script)?;
                     let text = dynamic_to_string(&value);
                     if *raw {
                         output.push_str(&text);
@@ -527,13 +542,11 @@ impl Renderer {
                 Node::If { branches, .. } => {
                     for branch in branches {
                         let selected = match &branch.condition {
-                            Some(condition) => {
-                                is_truthy(&self.eval(condition, scope, functions, cache)?)
-                            }
+                            Some(condition) => is_truthy(&self.eval(condition, scope, script)?),
                             None => true,
                         };
                         if selected {
-                            self.render_nodes(&branch.body, scope, output, functions, cache)?;
+                            self.render_nodes(&branch.body, scope, output, script)?;
                             break;
                         }
                     }
@@ -546,7 +559,7 @@ impl Renderer {
                     body,
                     ..
                 } => {
-                    let value = self.eval(iterable, scope, functions, cache)?;
+                    let value = self.eval(iterable, scope, script)?;
                     if value.is_unit() {
                         continue;
                     }
@@ -560,7 +573,7 @@ impl Renderer {
                             scope.push(index_name.as_str(), position as i64);
                         }
 
-                        let result = self.render_nodes(body, scope, output, functions, cache);
+                        let result = self.render_nodes(body, scope, output, script);
 
                         if index.is_some() {
                             let _ = scope.pop();
