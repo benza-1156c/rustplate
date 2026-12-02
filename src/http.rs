@@ -80,6 +80,18 @@ impl HttpFetcher {
 
 impl Fetcher for HttpFetcher {
     fn fetch(&self, url: &str) -> Result<Value, String> {
+        Ok(self.fetch_inner(url)?.0)
+    }
+
+    fn fetch_with_status(&self, url: &str) -> Result<(Value, u16), String> {
+        self.fetch_inner(url)
+    }
+}
+
+impl HttpFetcher {
+    /// The one place that talks to the network: the parsed body together
+    /// with the real HTTP status, so the response envelope can report it.
+    fn fetch_inner(&self, url: &str) -> Result<(Value, u16), String> {
         if !url.starts_with("http://") && !url.starts_with("https://") {
             return Err("only http:// and https:// URLs are allowed".to_string());
         }
@@ -98,6 +110,7 @@ impl Fetcher for HttpFetcher {
             ureq::Error::Status(code, _) => format!("HTTP {code}"),
             ureq::Error::Transport(error) => error.to_string(),
         })?;
+        let status = response.status();
 
         if let Some(length) = response
             .header("content-length")
@@ -125,7 +138,9 @@ impl Fetcher for HttpFetcher {
             ));
         }
 
-        serde_json::from_str(&body).map_err(|error| format!("response is not valid JSON: {error}"))
+        let value =
+            serde_json::from_str(&body).map_err(|error| format!("response is not valid JSON: {error}"))?;
+        Ok((value, status))
     }
 }
 

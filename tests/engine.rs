@@ -117,7 +117,7 @@ fn script_ref_fetch_assignment_and_optional_semicolons() {
 let products = ref([])
 let loading = ref(true)
 let response = fetch("https://api.test/products")
-products = response
+products = response.data
 loading = false
 </script><template>@if loading
 LOADING
@@ -135,6 +135,64 @@ LOADING
             .unwrap(),
         "A:100:2\nB:200:2\n"
     );
+}
+
+#[test]
+fn len_in_a_directive_condition_and_fetch_into_an_assigned_result() {
+    // `products.len()` is ordinary Rhai on an array, and `res = fetch(...)`
+    // binds the axios-like response: `res.data` is the fetched array, which
+    // chains into `len()` exactly like `products` does.
+    let source = r#"<script>
+let products: Product[] = []
+let res = fetch("https://api.test/products")
+products = res.data
+</script>
+<template>
+@if products.len() == 0
+EMPTY
+@else
+COUNT:{{ products.len() }}
+@end
+@if res.status == 200
+STATUS-OK
+@end
+@if products.length == 2
+LENGTH-OK
+@end
+</template>"#;
+
+    let renderer = Renderer::builder().fetcher(Arc::new(MockFetcher)).build();
+    let rendered = renderer
+        .render(&Template::parse(source).unwrap(), &json!({}))
+        .unwrap();
+    assert!(rendered.contains("COUNT:2"), "{rendered}");
+    assert!(rendered.contains("LENGTH-OK"), "{rendered}");
+    assert!(rendered.contains("STATUS-OK"), "{rendered}");
+    assert!(!rendered.contains("EMPTY"), "{rendered}");
+
+    // The empty case takes the `@if` branch.
+    let empty = r#"<script>
+let products: Product[] = []
+</script>
+<template>
+@if products.len() == 0
+EMPTY
+@else
+FULL
+@end
+</template>"#;
+    let rendered = renderer
+        .render(&Template::parse(empty).unwrap(), &json!({}))
+        .unwrap();
+    assert!(rendered.contains("EMPTY"), "{rendered}");
+}
+
+#[test]
+fn array_join_matches_the_method_table() {
+    // The editor offers `join()` after every array; it must run on the
+    // server exactly as it runs in the browser (`tags.join(", ")`).
+    let rendered = rustplate::render("{{ tags.join(\"-\") }}", &json!({ "tags": ["a", 1, "b"] })).unwrap();
+    assert_eq!(rendered, "a-1-b");
 }
 
 #[test]
@@ -408,7 +466,7 @@ fn template_expressions_do_not_re_run_script_side_effects() {
 
     let source = r#"<script>
 fn shout(name) { name + "!" }
-let products = fetch("https://api.test/products")
+let products = fetch("https://api.test/products").data
 </script><template>@for product in products
 {{ shout(product.name) }} {{ products.length }}
 @end</template>"#;

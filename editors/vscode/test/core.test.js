@@ -17,6 +17,7 @@ const {
   inInterfaceAt,
   memberAt,
   nameType,
+  resolveMember,
   scriptForBlocks,
   scopeAt,
 } = require('../src/document');
@@ -118,6 +119,159 @@ test('expressions complete script names, functions and engine helpers', () => {
 test('event attributes are expressions, not HTML', () => {
   const text = '<template>\n  <button @click="count + 1">x</button>\n</template>';
   assert.strictEqual(contextAt(text, offsetAfter(text, '@click="count')).kind, 'expression');
+});
+
+test('event names complete inside a tag', () => {
+  const text = '<template>\n  <button @cl';
+  const offset = text.length;
+  assert.strictEqual(contextAt(text, offset).kind, 'eventAttribute');
+
+  const items = completionsFor(text, offset);
+  assert.strictEqual(items[0].label, 'click');
+  assert.strictEqual(items[0].insertText, 'click="${1:handler}"');
+  assert.strictEqual(items[0].snippet, true);
+
+  const found = labels(items);
+  assert.ok(found.includes('input'), found.join(', '));
+  assert.ok(found.includes('change'), found.join(', '));
+  assert.ok(found.includes('submit'), found.join(', '));
+});
+
+test('event names complete on a continuation line of a tag', () => {
+  const text = '<template>\n  <button\n    @cl';
+  const offset = text.length;
+  assert.strictEqual(contextAt(text, offset).kind, 'eventAttribute');
+  // A multi-line tag is not a directive line: block directives stay away.
+  assert.ok(!labels(completionsFor(text, offset)).includes('if'));
+});
+
+test('a line-start @ still completes block directives, not events', () => {
+  const text = '<template>\n  @cl\n</template>';
+  const offset = '<template>\n  @cl'.length;
+  assert.strictEqual(contextAt(text, offset).kind, 'directive');
+  assert.ok(!labels(completionsFor(text, offset)).includes('click'));
+});
+
+test('a closed tag does not make an @ an event attribute', () => {
+  const text = '<p>hi</p>\n  @cl';
+  const offset = text.length;
+  assert.strictEqual(contextAt(text, offset).kind, 'directive');
+});
+
+test('event names carry a summary for hover and completion', () => {
+  const builtins = require('../src/builtins');
+  for (const [name, summary] of Object.entries(builtins.EVENTS)) {
+    assert.ok(summary, 'event ' + name + ' has a summary');
+  }
+  assert.ok(builtins.EVENTS.click.includes('clicked'));
+});
+
+test('event attributes resolve to an event symbol for hover', () => {
+  const builtins = require('../src/builtins');
+  const text = '<template>\n  <button @click="count++">x</button>\n</template>';
+  const found = findSymbol(text, offsetAfter(text, '@click') - 2);
+  assert.ok(found && found.kind === 'event');
+  assert.strictEqual(found.summary, builtins.EVENTS.click);
+});
+
+test('attribute names complete inside a tag', () => {
+  const htmlData = require('../src/htmlData');
+  if (!htmlData.available()) {
+    return;
+  }
+  const text = '<template>\n  <button cl';
+  const offset = text.length;
+  assert.strictEqual(contextAt(text, offset, { attributes: true }).kind, 'attribute');
+
+  const items = completionsFor(text, offset, { attributes: true });
+  const found = labels(items);
+  assert.ok(found.includes('class'), found.join(', '));
+  assert.ok(found.includes('id'), found.join(', '));
+  assert.ok(found.includes('type'), found.join(', '));
+  // `href` belongs to `<a>`, not `<button>`.
+  assert.ok(!found.includes('href'), found.join(', '));
+
+  const first = items.find((item) => item.label === 'class');
+  assert.strictEqual(first.insertText, 'class="${1}"');
+  assert.strictEqual(first.snippet, true);
+
+  const disabled = items.find((item) => item.label === 'disabled');
+  assert.strictEqual(disabled.insertText, 'disabled', 'boolean attributes insert the bare name');
+  assert.strictEqual(disabled.snippet, false);
+});
+
+test('attribute names are taken per tag from the HTML data', () => {
+  const htmlData = require('../src/htmlData');
+  if (!htmlData.available()) {
+    return;
+  }
+  const names = (tag) => htmlData.attributesForTag(tag).map((attribute) => attribute.name);
+  const anchors = names('a');
+  const divs = names('div');
+  assert.ok(anchors.includes('href'), anchors.join(', '));
+  assert.ok(!divs.includes('href'), divs.join(', '));
+  // Global attributes are shared by every tag.
+  assert.ok(anchors.includes('class') && divs.includes('class'));
+  // Inline event attributes are never offered: Rustplate binds `@click`.
+  const button = names('button');
+  assert.ok(
+    !button.some((name) => name.startsWith('on')),
+    'on* attributes must be filtered: ' + button.join(', ')
+  );
+});
+
+test('the attribute context carries the tag name', () => {
+  const text = '<template>\n  <a h';
+  const offset = text.length;
+  const context = contextAt(text, offset, { attributes: true });
+  assert.strictEqual(context.kind, 'attribute');
+  assert.strictEqual(context.tag, 'a');
+});
+
+test('attribute names complete after a previous attribute', () => {
+  const text = '<template>\n  <input class="big" ty';
+  const offset = text.length;
+  assert.strictEqual(contextAt(text, offset, { attributes: true }).kind, 'attribute');
+  assert.ok(labels(completionsFor(text, offset, { attributes: true })).includes('type'));
+});
+
+test('no attribute completion without the option', () => {
+  const text = '<template>\n  <button cl';
+  const offset = text.length;
+  assert.strictEqual(contextAt(text, offset).kind, 'none');
+  assert.deepStrictEqual(completionsFor(text, offset), []);
+});
+
+test('the tag name itself is not attribute position', () => {
+  const text = '<template>\n  <button';
+  const offset = text.length;
+  assert.strictEqual(contextAt(text, offset, { attributes: true }).kind, 'none');
+});
+
+test('an open attribute value is not attribute position', () => {
+  const text = '<template>\n  <button class="';
+  const offset = text.length;
+  assert.strictEqual(contextAt(text, offset, { attributes: true }).kind, 'none');
+});
+
+/// VS Code's own documentation in the LS data, so most attributes carry a
+/// summary, but a handful (`alt`, `src`, `min`, ...) ship without one. The
+/// guarantee is that the well-known names users reach for do.
+test('attribute names carry a summary', () => {
+  const htmlData = require('../src/htmlData');
+  if (!htmlData.available()) {
+    return;
+  }
+  const all = new Map();
+  for (const tag of ['a', 'div', 'input', 'button', 'form']) {
+    for (const attribute of htmlData.attributesForTag(tag)) {
+      all.set(attribute.name, attribute);
+    }
+  }
+  assert.ok(all.size > 100, 'expected the real HTML data, got ' + all.size);
+  for (const name of ['class', 'id', 'href', 'type', 'action', 'target', 'disabled']) {
+    assert.ok(all.get(name).summary, 'attribute ' + name + ' has a summary');
+  }
 });
 
 test('plain HTML text is left alone', () => {
@@ -266,7 +420,7 @@ test('initializer types are inferred for member completion', () => {
   assert.strictEqual(inferType('[]'), 'any[]');
   assert.strictEqual(inferType('ref([])'), 'any[]');
   assert.strictEqual(inferType('ref(0)'), 'number');
-  assert.strictEqual(inferType('fetch("/x")'), undefined);
+  assert.strictEqual(inferType('fetch("/x")'), 'FetchResponse');
   assert.strictEqual(inferType('count'), undefined);
 
   // `let count = 0` then `count.` offers the number methods, not array ones.
@@ -439,4 +593,134 @@ test('builtin tables are consistent', () => {
     assert.ok(builtins.methodsFor(kind).some((method) => method.label === 'to_string()'), kind);
   }
   assert.ok(builtins.methodsFor('unknown').some((method) => method.label === 'len()'));
+});
+
+test('script functions carry their declared signature and return type', () => {
+  const text = [
+    '<script>',
+    '  fn label(n: number): string {',
+    '    "p" + n',
+    '  }',
+    '  function total(a, b: number) {',
+    '    a + b',
+    '  }',
+    '  lab',
+    '</script>',
+  ].join('\n');
+
+  const label = declarations(text).find((entry) => entry.name === 'label');
+  assert.deepStrictEqual(label.params, [{ name: 'n', type: 'number' }]);
+  assert.strictEqual(label.returnType, 'string');
+
+  const total = declarations(text).find((entry) => entry.name === 'total');
+  assert.deepStrictEqual(total.params, [
+    { name: 'a', type: undefined },
+    { name: 'b', type: 'number' },
+  ]);
+  assert.strictEqual(total.returnType, undefined);
+
+  const offset = offsetAfter(text, '\n  lab\n');
+  const items = completionsFor(text, offset, { types: inlineTypes(text) });
+  const found = items.find((item) => item.label === 'label');
+  assert.ok(found, 'fn completes');
+  assert.strictEqual(found.kind, 'function');
+  assert.strictEqual(found.detail, 'fn label(n: number): string');
+  assert.ok(found.documentation.includes('Returns `string`'), found.documentation);
+});
+
+test('resolveMember finds the member word under the cursor', () => {
+  const text = [
+    '<script>let products: Product[] = []</script>',
+    '<template>',
+    '  @for product in products',
+    '  {{ product.name }} {{ count.to_string() }}',
+    '  @end',
+    '</template>',
+  ].join('\n');
+
+  // Inside the member word.
+  const onName = resolveMember(text, text.indexOf('product.name') + 'product.na'.length);
+  assert.strictEqual(onName.receiver, 'product');
+  assert.strictEqual(onName.name, 'name');
+
+  // At the very end of the member word.
+  const atEnd = resolveMember(text, text.indexOf('product.name') + 'product.name'.length);
+  assert.strictEqual(atEnd.receiver, 'product');
+  assert.strictEqual(atEnd.name, 'name');
+
+  // Primitive method names resolve too, for hover.
+  const onMethod = resolveMember(text, text.indexOf('to_string') + 3);
+  assert.strictEqual(onMethod.receiver, 'count');
+  assert.strictEqual(onMethod.name, 'to_string');
+
+  // Hovering the receiver itself, or right after the dot, is not a member.
+  assert.strictEqual(resolveMember(text, text.indexOf('product.name') + 3), undefined);
+  assert.strictEqual(resolveMember(text, text.indexOf('product.') + 'product.'.length), undefined);
+});
+
+test('fetch documents its axios-like response envelope', () => {
+  const fetchFn = require('../src/builtins').ENGINE_FUNCTIONS.find((entry) => entry.name === 'fetch');
+  assert.ok(fetchFn, 'fetch is listed');
+  assert.ok(fetchFn.signature.includes('FetchResponse<T>'), fetchFn.signature);
+  // The envelope is part of the docs: `res.data` is the body,
+  // `res.status` the HTTP status.
+  assert.ok(fetchFn.summary.includes('res.data'), fetchFn.summary);
+  assert.ok(fetchFn.summary.includes('res.status'), fetchFn.summary);
+  // The annotate-to-chain pattern is part of the docs: without a type the
+  // editor cannot know the shape of a fetched value.
+  assert.ok(fetchFn.summary.includes('Product[]'), fetchFn.summary);
+  // The server pattern is stated plainly: synchronous render, so there is
+  // nothing like a `loading` state to declare around a fetch.
+  assert.ok(fetchFn.summary.includes('synchronous'), fetchFn.summary);
+  assert.ok(fetchFn.summary.includes('fails the render'), fetchFn.summary);
+});
+
+test('a fetch() binding is a FetchResponse: res. offers data and status', () => {
+  const text = [
+    '<script>',
+    '  let res = fetch("/api/products")',
+    '  res.',
+    '</script>',
+  ].join('\n');
+  const types = inlineTypes(text);
+  const offset = offsetAfter(text, 'res.');
+  assert.strictEqual(nameType(text, 'res', offset, types.globals), 'FetchResponse');
+
+  const items = completionsFor(text, offset, { types: types });
+  assert.ok(labels(items).includes('data'), labels(items).join(', '));
+  assert.ok(labels(items).includes('status'), labels(items).join(', '));
+});
+
+test('hover position on res.data resolves the generic field of FetchResponse', () => {
+  const text = '<script>\n  let res = fetch("/api/products")\n  res.data\n</script>';
+  const member = resolveMember(text, offsetAfter(text, 'res.data'));
+  assert.ok(member);
+  assert.strictEqual(member.receiver, 'res');
+  assert.strictEqual(member.name, 'data');
+});
+
+test('member completion inside @click offers interface fields', () => {
+  const text = [
+    '<script>',
+    '  interface Product {',
+    '    name: string',
+    '    price: number',
+    '    tags: string[]',
+    '  }',
+    '  let products: Product[] = []',
+    '</script>',
+    '',
+    '<template>',
+    '  @for product in products',
+    '  <button @click="product.">x</button>',
+    '  @end',
+    '</template>',
+  ].join('\n');
+  const offset = offsetAfter(text, '@click="product.');
+  assert.strictEqual(contextAt(text, offset).kind, 'expression');
+
+  const found = labels(completionsFor(text, offset, { types: inlineTypes(text), bareDirectives: true }));
+  assert.ok(found.includes('name'), found.join(', '));
+  assert.ok(found.includes('price'), found.join(', '));
+  assert.ok(found.includes('tags'), found.join(', '));
 });

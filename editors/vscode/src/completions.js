@@ -11,8 +11,10 @@ const {
   ENGINE_FUNCTIONS,
   COMMON_TYPES,
   SCRIPT_KEYWORDS,
+  EVENTS,
   methodsFor,
 } = require('./builtins');
+const { attributesForTag } = require('./htmlData');
 const {
   contextAt,
   declarations,
@@ -20,6 +22,7 @@ const {
   memberAt,
   nameType,
   scopeAt,
+  fnSignature,
 } = require('./document');
 const { primitiveKind } = require('./types');
 
@@ -36,6 +39,12 @@ function completionsFor(text, offset, options) {
   }
   if (context.kind === 'bareDirective') {
     return directiveItems(true);
+  }
+  if (context.kind === 'eventAttribute') {
+    return eventItems();
+  }
+  if (context.kind === 'attribute') {
+    return attributeItems(context.tag);
   }
   if (context.kind === 'typeAnnotation') {
     return typeItems(types);
@@ -121,6 +130,41 @@ function directiveItems(bare) {
   }));
 }
 
+/// Event attribute names for `@<event>="handler"` inside a tag.
+///
+/// Each item inserts the whole attribute as a snippet: the engine requires
+/// `="handler"`, so completing only the name would leave invalid syntax.
+function eventItems() {
+  return Object.keys(EVENTS).map((name) => ({
+    label: name,
+    insertText: name + '="${1:handler}"',
+    snippet: true,
+    kind: 'event',
+    detail: 'event attribute',
+    documentation: EVENTS[name],
+  }));
+}
+
+/// HTML attribute names in attribute position inside a tag (`<button cl…`).
+///
+/// The names and documentation come from `htmlData`, which reads
+/// `vscode-html-languageservice` (`provideAttributes(tag)` — the tag's own
+/// attributes plus the global ones). Boolean attributes insert their bare
+/// name; the rest insert `name=""` with the cursor in the quotes. In
+/// `.html`, VS Code's own provider lists the same attributes with per-tag
+/// value hints, and this context stays off (`options.attributes` is set
+/// for `.rpl` only).
+function attributeItems(tag) {
+  return attributesForTag(tag).map((attribute) => ({
+    label: attribute.name,
+    insertText: attribute.boolean ? attribute.name : attribute.name + '="${1}"',
+    snippet: !attribute.boolean,
+    kind: 'property',
+    detail: 'html attribute',
+    documentation: attribute.summary,
+  }));
+}
+
 function keywordItems() {
   return SCRIPT_KEYWORDS.map((keyword) => ({
     label: keyword,
@@ -143,13 +187,36 @@ function engineItems() {
 function declarationItems(text, types) {
   return declarations(text).map((declared) => {
     const isFunction = declared.keyword === 'fn' || declared.keyword === 'function';
-    const type = isFunction
-      ? undefined
-      : declared.type || (types ? types.typeOf(declared.name) : undefined) || declared.inferred;
+
+    if (isFunction) {
+      // A function completes with its declared signature, so the return type
+      // is visible before the user inserts it: `fn label(n: number): string`.
+      const signature = fnSignature(declared);
+      let documentation = '`' + declared.name + '` — `' + signature + '`';
+      if (declared.params && declared.params.length > 0) {
+        documentation +=
+          '\n\n' +
+          declared.params
+            .map((param) => '- `' + param.name + '`' + (param.type ? ': `' + param.type + '`' : ''))
+            .join('\n');
+      }
+      if (declared.returnType) {
+        documentation += '\n\nReturns `' + declared.returnType + '`.';
+      }
+      return {
+        label: declared.name,
+        kind: 'function',
+        detail: signature,
+        documentation: documentation,
+      };
+    }
+
+    const type =
+      declared.type || (types ? types.typeOf(declared.name) : undefined) || declared.inferred;
 
     return {
       label: declared.name,
-      kind: isFunction ? 'function' : 'variable',
+      kind: 'variable',
       detail: [declared.keyword, type].filter(Boolean).join(' · '),
       documentation: type ? '`' + declared.name + '` — `' + type + '`' : undefined,
     };

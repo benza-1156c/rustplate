@@ -146,6 +146,22 @@ class TypeIndex {
     this.globals = globals || new Map();
   }
 
+  /// Built-in shape of the host-provided `fetch(url)`: an axios-like
+  /// response `{ data, status }`. Seeded into every parsed index, so a
+  /// template never has to declare it: `let res = fetch(url)` is a
+  /// `FetchResponse` and `res.data` / `res.status` complete like any
+  /// interface field. `data` keeps its generic `T` — the body type the
+  /// template annotates onto its own variable from `res.data`.
+  static seedFetchResponse(index) {
+    if (!index.interfaces.has('FetchResponse')) {
+      index.interfaces.set('FetchResponse', [
+        { name: 'data', optional: false, kind: 'field', type: 'T' },
+        { name: 'status', optional: false, kind: 'field', type: 'number' },
+      ]);
+    }
+    return index;
+  }
+
   /// Read `interface Name { … }`, `type Name = …` and `export`/`declare` forms.
   static parse(text) {
     const source = stripComments(String(text || ''));
@@ -203,7 +219,7 @@ class TypeIndex {
       match = aliasPattern.exec(source);
     }
 
-    return new TypeIndex(interfaces, aliases, globals);
+    return TypeIndex.seedFetchResponse(new TypeIndex(interfaces, aliases, globals));
   }
 
   /// Add the declarations of another index, later ones winning.

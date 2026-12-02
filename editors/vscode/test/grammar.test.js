@@ -19,6 +19,10 @@ function loadModule(name) {
   try {
     return require(name);
   } catch (_) {
+    const fallback = path.join('/usr/share/trae/resources/app/node_modules', name);
+    if (fs.existsSync(fallback)) {
+      return require(fallback);
+    }
     return undefined;
   }
 }
@@ -34,6 +38,7 @@ async function tokenize() {
   const candidates = [
     path.join(__dirname, '..', 'node_modules', 'vscode-oniguruma', 'release', 'onig.wasm'),
     '/tmp/tmtest/node_modules/vscode-oniguruma/release/onig.wasm',
+    '/usr/share/trae/resources/app/node_modules/vscode-oniguruma/release/onig.wasm',
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
@@ -58,6 +63,7 @@ async function tokenize() {
   const grammars = {
     'text.rustplate': read('rustplate.tmLanguage.json'),
     'source.rustplate.inline': read('rustplate.inline.tmLanguage.json'),
+    'source.rustplate.injection': read('rustplate.injection.tmLanguage.json'),
     'source.rustplate.script': read('rustplate.script.tmLanguage.json'),
     'source.rustplate.script-injection': read('rustplate.script-injection.tmLanguage.json'),
   };
@@ -87,7 +93,18 @@ async function tokenize() {
   const registry = new textmate.Registry({
     onigLib,
     loadGrammar: async (scope) => grammars[scope],
-    getInjections: (scope) => (scope === 'source.js' ? ['source.rustplate.script-injection'] : undefined),
+    // VS Code only tries injections attached to the document's initial
+    // grammar, so both injections attach to text.rustplate (with injectionSelector
+    // limiting each to script blocks or HTML tags respectively).
+    getInjections: (scope) => {
+      if (scope === 'text.rustplate') {
+        return ['source.rustplate.script-injection', 'source.rustplate.injection'];
+      }
+      if (scope === 'text.html.basic') {
+        return ['source.rustplate.injection'];
+      }
+      return undefined;
+    },
   });
   const grammar = await registry.loadGrammar('text.rustplate');
   return (text) => {
@@ -112,6 +129,7 @@ function findBuiltInJs() {
   const candidates = [
     '/opt/vscodium-bin/resources/app/extensions/javascript/syntaxes/JavaScript.tmLanguage.json',
     '/usr/share/code/resources/app/extensions/javascript/syntaxes/JavaScript.tmLanguage.json',
+    '/usr/share/trae/resources/app/extensions/javascript/syntaxes/JavaScript.tmLanguage.json',
   ];
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
@@ -142,6 +160,18 @@ test('grammar: script for and fn are Rustplate keywords', async (t) => {
 
   const fn = findScope(tokenizeLine('<script>\nfn label(n) {\n}\n</script>'), 'fn');
   assert.ok(fn && fn.some((scope) => scope.startsWith('storage.type.function.rustplate')), fn);
+
+  // Inside a JS block the top-level script patterns cannot reach, so the
+  // injection into text.rustplate (selector L:source.rustplate.script) is
+  // what colors a `for` there. This needs VS Code's real JS grammar: the
+  // stand-in above has no block rules.
+  if (findBuiltInJs()) {
+    const nested = findScope(
+      tokenizeLine('<script>\nfn label(n) {\n  for item in items {\n    x += item\n  }\n}\n</script>'),
+      'for'
+    );
+    assert.ok(nested && nested.some((scope) => scope.startsWith('keyword.control.loop.rustplate')), nested);
+  }
 });
 
 test('grammar: directives and interpolations stay Rustplate scopes', async (t) => {
@@ -154,4 +184,28 @@ test('grammar: directives and interpolations stay Rustplate scopes', async (t) =
   const lines = tokenizeLine('<template>\n@if loading\n<p>{{ product.name }}</p>\n@end\n</template>');
   assert.ok(findScope(lines, '@if'));
   assert.ok(findScope(lines, '{{'));
+
+  if (findBuiltInJs()) {
+    const counter = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'examples', 'counter.rpl'), 'utf8');
+    const tokenized = tokenizeLine(counter);
+    const tokens = tokenized.flat();
+
+    const scriptTag = tokens.find((token) => token.text === 'script');
+    assert.ok(scriptTag && scriptTag.scopes.includes('entity.name.tag.html'), scriptTag && scriptTag.scopes);
+
+    const letKw = tokens.find((token) => token.text === 'let');
+    assert.ok(letKw && letKw.scopes.some((s) => s.startsWith('storage.type')), letKw && letKw.scopes);
+
+    const str = tokens.find((token) => token.text === 'Clicked ');
+    assert.ok(str && str.scopes.some((s) => s.startsWith('string.quoted.double')), str && str.scopes);
+
+    const clickAttr = tokens.find((token) => token.text === 'click');
+    assert.ok(
+      clickAttr && clickAttr.scopes.includes('entity.other.attribute-name.event.rustplate'),
+      clickAttr && clickAttr.scopes
+    );
+
+    const buttonTag = tokens.find((token) => token.text === 'button');
+    assert.ok(buttonTag && buttonTag.scopes.includes('entity.name.tag.html'), buttonTag && buttonTag.scopes);
+  }
 });

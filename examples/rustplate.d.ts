@@ -7,6 +7,16 @@
 // Nothing here is compiled, bundled or loaded at render time. `declare const`
 // is how a template variable gets its type without a comment in the template.
 
+// The host-provided `fetch` and its axios-like response. The template
+// annotates the body it reads: `let res = fetch("/api/products")`, then
+// `let products: Product[] = res.data`.
+interface FetchResponse<T> {
+  data: T
+  status: number
+}
+
+declare function fetch<T>(url: string): FetchResponse<T>
+
 interface Product {
   name: string
   price: number
@@ -14,5 +24,3 @@ interface Product {
 }
 
 declare const products: Product[]
-declare const loading: boolean
-declare const error: string

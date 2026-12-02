@@ -15,8 +15,8 @@
       "captures": {
         "1": { "name": "keyword.control.loop.rustplate" },
         "4": { "name": "variable.parameter.loop.rustplate" },
-        "7": { "name": "variable.parameter.index.rustplate" },
-        "11": { "name": "keyword.operator.rustplate" }
+        "8": { "name": "variable.parameter.index.rustplate" },
+        "12": { "name": "keyword.operator.rustplate" }
       }
     },
     "rhai-for": {

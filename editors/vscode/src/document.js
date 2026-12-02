@@ -5,7 +5,7 @@
 // come from. Nothing here imports `vscode`, so `node --test` exercises all of
 // it directly.
 
-const { DIRECTIVE_COMPLETIONS, DIRECTIVES } = require('./builtins');
+const { DIRECTIVE_COMPLETIONS, DIRECTIVES, EVENTS } = require('./builtins');
 
 /// Words a template expression can contain; mirrors
 /// `language-configuration.json`'s `wordPattern`.
@@ -19,6 +19,80 @@ const DECLARATION = /(^|[\s;{}])(let|const|var|fn|function)\s+([A-Za-z_$][A-Za-z
 
 /// The annotation after a script variable: `let products: Product[] = []`.
 const DECLARATION_TYPE = /^\s*:\s*([^=\n;]+)/;
+
+/// The head of a script function after its name: `(n: number): string`.
+const FN_HEAD = /^\s*\(\s*([^)]*)\)\s*(?::\s*([^={;\n]+))?/;
+
+/// One parameter inside a `fn` head: `n: number` or bare `n`.
+const FN_PARAM = /^\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::\s*(.+?))?\s*$/;
+
+/// Render a `fn` declaration back as `fn label(n: number): string`.
+///
+/// Used by function completion details and hover, so the editor tells the
+/// user the declared return type instead of a bare `fn`.
+function fnSignature(declared) {
+  const params = (declared.params || [])
+    .map((param) => param.name + (param.type ? ': ' + param.type : ''))
+    .join(', ');
+  let signature = declared.keyword + ' ' + declared.name + '(' + params + ')';
+  if (declared.returnType) {
+    signature += ': ' + declared.returnType;
+  }
+  return signature;
+}
+
+/// Is `offset` inside a `<...>` tag, not inside a quoted attribute value?
+///
+/// The engine only rewrites `@kind="handler"` inside tags, so the editor
+/// uses the same rule for event-attribute completion: an unmatched `<`
+/// before the cursor, with quotes respected (`>` inside a quoted value does
+/// not close the tag).
+function insideTag(text, offset) {
+  const head = text.slice(0, offset);
+  const open = head.lastIndexOf('<');
+  if (open < 0) {
+    return false;
+  }
+
+  let quote = null;
+  for (let index = open; index < head.length; index += 1) {
+    const character = head[index];
+    if (quote) {
+      if (character === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (character === '"' || character === "'") {
+      quote = character;
+      continue;
+    }
+    if (character === '>') {
+      return false;
+    }
+  }
+
+  // Still inside the tag at the cursor (and not inside a quoted value).
+  return quote === null;
+}
+
+/// The name of the tag the cursor is inside, for per-tag attribute
+/// completion (`<a h…` needs `href`, `<div h…` must not offer it).
+/// `undefined` when the tag name cannot be read (for example a closing
+/// tag), in which case only the global attributes apply.
+function tagNameAt(text, offset) {
+  const head = text.slice(0, offset);
+  const open = head.lastIndexOf('<');
+  if (open < 0) {
+    return undefined;
+  }
+  const rest = head.slice(open + 1);
+  const match = /^\s*([A-Za-z][A-Za-z0-9-]*)/.exec(rest);
+  if (!match) {
+    return undefined;
+  }
+  return match[1].toLowerCase();
+}
 
 /// Is this document a rustplate template?
 ///
@@ -234,6 +308,14 @@ function inferType(initializer) {
   if (!expression) {
     return undefined;
   }
+
+  // `fetch(url)` is an engine function with a known response shape, so a
+  // variable bound to it is a `FetchResponse` (see `types.js`): `res.data`
+  // and `res.status` complete like any interface field.
+  if (/^fetch\s*\(/.test(expression)) {
+    return 'FetchResponse';
+  }
+
   const first = expression[0];
   if (first === '"' || first === "'" || first === '`') {
     return 'string';
@@ -482,12 +564,32 @@ function declarations(text) {
         }
       }
 
+      // The `fn` head carries the declared return type: `fn label(n: number): string`.
+      let params = [];
+      let returnType;
+      if (match[2] === 'fn' || match[2] === 'function') {
+        const head = FN_HEAD.exec(afterName);
+        if (head) {
+          params = head[1]
+            .split(',')
+            .map((part) => FN_PARAM.exec(part))
+            .filter(Boolean)
+            .map((param) => ({
+              name: param[1],
+              type: param[2] ? param[2].trim() : undefined,
+            }));
+          returnType = head[2] ? head[2].trim() : undefined;
+        }
+      }
+
       found.push({
         name: name,
         offset: script.start + at,
         keyword: match[2],
         type: typed && annotation ? annotation[1].trim() : undefined,
         inferred: inferred,
+        params: params,
+        returnType: returnType,
       });
       match = DECLARATION.exec(script.code);
     }
@@ -556,6 +658,24 @@ function contextAt(text, offset, options) {
     return { kind: 'expression' };
   }
 
+  // `@click` inside a `<...>` tag: the event name itself is being typed.
+  // Checked before the line-start directive, so a multi-line tag
+  // (`<button\n  @cl`) offers event names, not block directives.
+  const head = text.slice(0, offset);
+  if (insideTag(text, offset) && /@[A-Za-z0-9_]*$/.test(head)) {
+    return { kind: 'eventAttribute' };
+  }
+
+  // Inside a tag, in attribute-name position: `<button cl…`. The preceding
+  // whitespace keeps this out of the tag name itself (`<button` must not
+  // offer to replace `button` with an attribute). Offered only when the
+  // caller says so: in `.html`, VS Code's own provider lists attributes
+  // with per-tag value hints (`options.attributes` is set for `.rpl` only).
+  // The tag name rides along so the data is taken per tag.
+  if (options && options.attributes && insideTag(text, offset) && /\s[A-Za-z0-9_:-]*$/.test(head)) {
+    return { kind: 'attribute', tag: tagNameAt(text, offset) };
+  }
+
   // `@` at the start of a line: the directive name itself.
   if (/^\s*@[A-Za-z0-9_]*$/.test(before)) {
     return { kind: 'directive' };
@@ -607,6 +727,27 @@ function memberAt(text, offset) {
     receiver: match[1],
     prefix: match[2] || '',
     start: offset - (match[2] || '').length,
+  };
+}
+
+/// The `receiver.member` with the cursor on `member`, for field hover.
+///
+/// `undefined` when the cursor is not on a member word: straight after the
+/// dot, or not after a dot at all. Hovering a receiver (`product`,
+/// `count`, …) must keep resolving to the receiver itself, never here.
+function resolveMember(text, offset) {
+  const member = memberAt(text, offset);
+  if (!member || !member.prefix) {
+    return undefined;
+  }
+  // The full member word when the cursor is inside it; the typed prefix
+  // when it sits at the word's end.
+  const word = symbolAt(text, offset);
+  return {
+    receiver: member.receiver,
+    name: word ? word.name : member.prefix,
+    start: word ? word.start : member.start,
+    end: word ? word.end : offset,
   };
 }
 
@@ -716,16 +857,28 @@ function findSymbol(text, offset) {
 
   if (after === '@') {
     const directive = DIRECTIVES[symbol.name];
-    if (!directive) {
-      return undefined;
+    if (directive) {
+      return {
+        kind: 'directive',
+        name: symbol.name,
+        directive: directive,
+        start: symbol.start,
+        end: symbol.end,
+      };
     }
-    return {
-      kind: 'directive',
-      name: symbol.name,
-      directive: directive,
-      start: symbol.start,
-      end: symbol.end,
-    };
+
+    const summary = EVENTS[symbol.name];
+    if (summary) {
+      return {
+        kind: 'event',
+        name: symbol.name,
+        summary: summary,
+        start: symbol.start,
+        end: symbol.end,
+      };
+    }
+
+    return undefined;
   }
 
   for (const block of loopBlocksAt(text, startsAt)) {
@@ -767,13 +920,17 @@ module.exports = {
   scripts,
   maskCode,
   inferType,
+  fnSignature,
   scriptForBlocks,
   inInterfaceAt,
   forVariables,
   blocks,
   declarations,
+  insideTag,
+  tagNameAt,
   contextAt,
   memberAt,
+  resolveMember,
   scopeAt,
   lastIdentifier,
   nameType,

@@ -4,18 +4,19 @@ A small, Vue-like server-side template engine for Rust.
 
 ```text
 <script>
-  let products = ref([])
-  let loading = ref(true)
-
-  products = fetch("https://api.example.com/products")
-  loading = false
+  // Rendering blocks until `fetch` answers, so there is no `loading`
+  // state to show. If the fetch fails, the render fails with an error.
+  // `fetch` returns an axios-like response: `res.data` is the body,
+  // `res.status` the HTTP status.
+  let res = fetch("https://api.example.com/products")
+  let products: Product[] = res.data
 </script>
 
 <template>
   <h1>Products</h1>
 
-  @if loading
-    <p>Loading...</p>
+  @if products.length == 0
+    <p>Nothing here yet.</p>
   @else
     <ul>
       @for product in products
@@ -41,7 +42,7 @@ Design rules:
   statement and normalized to `count = count + 1` / `count = count - 1`, which
   is valid on both sides. Inside a larger expression they are rejected with an
   explanation instead of failing in Rhai.
-- `fetch()` is disabled unless the renderer is given a [`Fetcher`].
+- `fetch()` is disabled unless the renderer is given a [`Fetcher`]. `fetch` returns an axios-like response envelope: `res.data` is the parsed JSON body, `res.status` the HTTP status.
 - Arrays/maps use Rhai property access, plus `.length` on arrays and strings.
 - Script-defined functions (`fn` or `function`) are callable from template
   expressions. Native Rust helpers can be added with

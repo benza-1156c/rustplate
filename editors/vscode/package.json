@@ -1,33 +1,44 @@
 {
   "name": "rustplate",
-  "displayName": "Rustplate",
-  "description": "Syntax highlighting, completion, inline types and go-to-definition for rustplate templates.",
-  "version": "0.2.5",
+  "displayName": "rustplate",
+  "description": "rustplate template language support",
+  "version": "0.2.12",
   "publisher": "rustplate",
-  "license": "MIT OR Apache-2.0",
+  "license": "MIT",
   "engines": {
-    "vscode": "^1.75.0"
+    "vscode": "^1.60.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Snippets",
+    "Visualization"
+  ],
+  "keywords": [
+    "rustplate",
+    "vue",
+    "solid",
+    "rhai",
+    "template"
+  ],
+  "activationEvents": [
+    "*"
   ],
   "main": "./extension.js",
-  "activationEvents": [
-    "onLanguage:rustplate",
-    "onLanguage:html"
-  ],
+  "dependencies": {
+    "vscode-html-languageservice": "^5.6.2"
+  },
+  "scripts": {
+    "test": "node --test test/"
+  },
   "contributes": {
     "languages": [
       {
         "id": "rustplate",
         "aliases": [
-          "Rustplate",
-          "rustplate"
+          "rustplate",
+          "Rustplate Template"
         ],
-        "extensions": [
-          ".rpl",
-          ".rustplate.html"
-        ],
+        "extensions": [".rpl", ".rustplate.html"],
         "configuration": "./language-configuration.json"
       }
     ],
@@ -42,22 +53,18 @@
         "path": "./syntaxes/rustplate.script.tmLanguage.json"
       },
       {
+        "scopeName": "source.rustplate.script-injection",
+        "path": "./syntaxes/rustplate.script-injection.tmLanguage.json",
+        "injectTo": ["text.rustplate"]
+      },
+      {
         "scopeName": "source.rustplate.inline",
         "path": "./syntaxes/rustplate.inline.tmLanguage.json"
       },
       {
         "scopeName": "source.rustplate.injection",
         "path": "./syntaxes/rustplate.injection.tmLanguage.json",
-        "injectTo": [
-          "text.html.basic"
-        ]
-      },
-      {
-        "scopeName": "source.rustplate.script-injection",
-        "path": "./syntaxes/rustplate.script-injection.tmLanguage.json",
-        "injectTo": [
-          "source.js"
-        ]
+        "injectTo": ["text.html.basic", "text.rustplate"]
       }
     ],
     "configuration": {
@@ -69,6 +76,11 @@
           "scope": "resource",
           "markdownDescription": "Path to a `.d.ts` file with the template's types, relative to the workspace folder. Empty means look for `rustplate.d.ts` in the workspace root or in `types/`. The file is only read by the editor: nothing in it runs at render time."
         }
+      }
+    },
+    "configurationDefaults": {
+      "[rustplate]": {
+        "editor.inlineSuggest.enabled": false
       }
     }
   }

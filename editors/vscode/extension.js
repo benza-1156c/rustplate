@@ -5,8 +5,10 @@
 //
 // This file is the only place that imports `vscode`. The scanning rules,
 // completion items and the `.d.ts` reader live in `src/` as plain CommonJS
-// with no dependencies and no build step, so the packaged extension runs
-// exactly the files that are committed and `node --test` can exercise them.
+// with no build step, so the packaged extension runs exactly the files
+// that are committed and `node --test` can exercise them. The single
+// dependency is `vscode-html-languageservice`, which supplies the HTML
+// attribute data for tag completion (see `src/htmlData.js`).
 
 const fs = require('fs');
 const path = require('path');
@@ -16,11 +18,14 @@ const { completionsFor } = require('./src/completions');
 const {
   declarations,
   findSymbol,
+  fnSignature,
   isTemplate,
   nameType,
+  resolveMember,
   scripts,
   symbolAt,
 } = require('./src/document');
+const { methodsFor } = require('./src/builtins');
 const { TypeIndex } = require('./src/types');
 
 /// Name of the declaration file looked up next to the workspace when the
@@ -35,6 +40,8 @@ const SKIPPED_DIRECTORIES = new Set(['node_modules', '.git', 'target', 'dist', '
 const COMPLETION_KINDS = {
   class: vscode.CompletionItemKind.Class,
   keyword: vscode.CompletionItemKind.Keyword,
+  event: vscode.CompletionItemKind.Event,
+  property: vscode.CompletionItemKind.Property,
   function: vscode.CompletionItemKind.Function,
   variable: vscode.CompletionItemKind.Variable,
   field: vscode.CompletionItemKind.Field,
@@ -249,6 +256,49 @@ class RustplateHoverProvider {
       return interfaceHover(document, word, types);
     }
 
+    // `product.name`: hovering the member shows the field's declared type.
+    // This runs before findSymbol, so a field that shares a name with a
+    // script variable still resolves as a member — positionally it is one.
+    const memberFound = resolveMember(text, offset);
+    if (memberFound) {
+      const receiverType = nameType(text, memberFound.receiver, offset, types.globals);
+      if (receiverType) {
+        const range = new vscode.Range(
+          document.positionAt(memberFound.start),
+          document.positionAt(memberFound.end)
+        );
+        const contents = new vscode.MarkdownString();
+        const resolved = types.resolve(receiverType);
+
+        const member = types
+          .membersOf(resolved)
+          .find((entry) => entry.name === memberFound.name);
+        if (member) {
+          contents.appendMarkdown(
+            '`' + member.name + (member.kind === 'method' ? '()' : '') + '` — ' +
+              (member.kind === 'method' ? 'method' : 'field') +
+              ' of `' + resolved + '`\n\nType: `' + member.type + '`' +
+              (member.optional ? ' | undefined' : '')
+          );
+          return new vscode.Hover(contents, range);
+        }
+
+        // Primitive and array methods come from the portable table, the
+        // same one member completion offers: `count.to_string()`.
+        const kind = types.kindOf(receiverType);
+        const method =
+          kind === 'interface' || kind === 'unknown'
+            ? undefined
+            : methodsFor(kind).find((entry) => entry.label === memberFound.name + '()');
+        if (method) {
+          contents.appendMarkdown(
+            '`' + memberFound.name + '()` — method of `' + resolved + '`\n\n' + method.summary
+          );
+          return new vscode.Hover(contents, range);
+        }
+      }
+    }
+
     const found = findSymbol(text, offset);
     if (!found) {
       return undefined;
@@ -264,6 +314,27 @@ class RustplateHoverProvider {
       contents.appendMarkdown('`@' + found.name + '` — rustplate directive\n\n');
       contents.appendMarkdown(found.directive.summary);
       return new vscode.Hover(contents, range);
+    }
+
+    // `@click`: an event attribute, documented by the table, not a directive.
+    if (found.kind === 'event') {
+      contents.appendMarkdown('`@' + found.name + '` — event attribute\n\n');
+      contents.appendMarkdown(found.summary);
+      return new vscode.Hover(contents, range);
+    }
+
+    // A script `fn` hovers with its declared signature, including the return
+    // type: `fn label(n: number): string`.
+    if (found.kind === 'script' && (found.keyword === 'fn' || found.keyword === 'function')) {
+      const declared = declarations(text).find((candidate) => candidate.name === found.name);
+      if (declared) {
+        contents.appendMarkdown('`' + found.name + '` — script function\n\n');
+        contents.appendCodeblock(fnSignature(declared), 'rust');
+        if (declared.returnType) {
+          contents.appendMarkdown('\n\nReturns `' + declared.returnType + '`');
+        }
+        return new vscode.Hover(contents, range);
+      }
     }
 
     const type = nameType(text, found.name, offset, types.globals);
@@ -302,6 +373,10 @@ class RustplateCompletionProvider {
     const items = completionsFor(document.getText(), document.offsetAt(position), {
       types: typeIndexFor(document),
       bareDirectives: true,
+      // Attribute-name completion is for `.rpl` only: in `.html`, VS Code's
+      // own provider lists attributes with per-tag value hints, and the
+      // providers would duplicate each other.
+      attributes: document.languageId === 'rustplate',
     });
     const line = document.lineAt(position.line);
     const wordLength = /[A-Za-z0-9_$]*$/.exec(line.text.slice(0, position.character))[0].length;
@@ -317,6 +392,10 @@ class RustplateCompletionProvider {
         item.label,
         COMPLETION_KINDS[item.kind] || vscode.CompletionItemKind.Text
       );
+      // Without this VS Code merges our items with word-based completion
+      // and sorts everything alphabetically, burying `to_string()` or
+      // interface fields under thousands of words from the document.
+      completion.sortText = '0' + item.label;
       completion.range = range;
       if (item.snippet) {
         completion.insertText = new vscode.SnippetString(item.insertText);
@@ -341,7 +420,7 @@ function activate(context) {
   context.subscriptions.push(
     vscode.languages.registerDefinitionProvider(selector, new RustplateDefinitionProvider()),
     vscode.languages.registerHoverProvider(selector, new RustplateHoverProvider()),
-    vscode.languages.registerCompletionProvider(
+    vscode.languages.registerCompletionItemProvider(
       selector,
       new RustplateCompletionProvider(),
       '.',

@@ -1,8 +1,13 @@
 # Rustplate for VS Code
 
 Highlighting, completion, inline types, hover and go-to-definition for Rustplate
-templates. The extension is self-contained: no build step, no dependencies and
-nothing to install alongside it.
+templates.
+
+HTML attribute names inside a tag come from `vscode-html-languageservice`
+(the same data VS Code's HTML language service ships): `<a h` offers
+`href`, `<button` does not. It is the extension's only dependency,
+installed once with `bun install` (or `npm install`) in `editors/vscode`;
+the extension loads as plain CommonJS with no build step.
 
 ## What you get
 
@@ -63,8 +68,9 @@ codium --install-extension rustplate-0.2.4.vsix   # VSCodium
 Then reload the window (`Developer: Reload Window`): VS Code registers the
 grammars and turns the extension on when the window starts.
 
-There is no build step and no runtime dependency: `extension.js` plus `src/` is
-the whole extension, loaded as-is.
+There is no build step: `extension.js` plus `src/` is the extension, loaded
+as-is. The one dependency is HTML attribute data (see above); without it,
+attribute completion is empty and the rest of the extension keeps working.
 
 ## Types
 
@@ -149,6 +155,7 @@ not HTML, so they never have this problem.
 | `src/document.js` | Scanning: scripts, directives, declarations, annotations, cursor context, symbol resolution. |
 | `src/builtins.js` | The language tables: directives, engine functions, keywords, methods. Add a name here. |
 | `src/types.js` | The type reader: interfaces, aliases, members and type kinds, from `<script>` or a `.d.ts`. |
+| `src/htmlData.js` | HTML attribute data from `vscode-html-languageservice` (real HTML data, per tag). |
 | `src/completions.js` | Completion items from the scanned document and the type index. |
 | `test/core.test.js` | `node --test` checks for the pure modules. |
 | `scripts/build-vsix.py` | Builds the `.vsix` with Python, for machines without npm. |
@@ -159,8 +166,11 @@ Adding a method or a directive is a one-line change in `src/builtins.js`; the
 completion and hover read the tables, and `test/core.test.js` covers the rules.
 
 ```bash
-cd editors/vscode && node --test test
+cd editors/vscode && bun install && node --test test
 ```
+
+The attribute tests need the dependency installed; without it they skip and
+the rest of the suite still runs green (same rule the grammar tests use).
 
 ## Template rules the extension follows
 

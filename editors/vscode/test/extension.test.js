@@ -16,7 +16,7 @@ const Module = require('node:module');
 function makeVscode() {
   const registered = [];
   const vscode = {
-    CompletionItemKind: { Field: 10, Method: 2, Keyword: 14, Variable: 6, Class: 7, Text: 1, Function: 3, Snippet: 15 },
+    CompletionItemKind: { Field: 10, Method: 2, Keyword: 14, Variable: 6, Class: 7, Text: 1, Function: 3, Snippet: 15, Event: 23, Property: 10 },
     Position: class Position {
       constructor(line, character) {
         this.line = line;
@@ -68,10 +68,9 @@ function makeVscode() {
     },
     Uri: { file: (value) => ({ fsPath: value }) },
     languages: {
-      registerCompletionProvider: (selector, provider, ...triggers) => {
-        registered.push({ selector, provider, triggers });
-        return { dispose() {} };
-      },
+      // Real API names only: a wrong name here once masked a bug where the
+      // extension called `registerCompletionProvider` (which does not exist)
+      // and failed to activate in a real editor.
       registerCompletionItemProvider: (selector, provider, ...triggers) => {
         registered.push({ selector, provider, triggers });
         return { dispose() {} };
@@ -247,4 +246,191 @@ test('hover provider reports the loop variable type', () => {
   assert.ok(hover, 'hover answers for a loop variable');
   const rendered = Array.isArray(hover.contents) ? hover.contents.map((part) => part.value).join(' ') : hover.contents.value;
   assert.ok(rendered.includes('Product'), rendered);
+});
+
+test('hover provider shows the fn signature with its return type', () => {
+  const { registered } = loadExtension();
+  const provider = registered.find((entry) => typeof entry.provider.provideHover === 'function').provider;
+  const text = [
+    '<script>',
+    '  let count = 0',
+    '  fn label(n: number): string {',
+    '    "p" + n',
+    '  }',
+    '</script>',
+    '<template>',
+    '  {{ label(count) }}',
+    '</template>',
+  ].join('\n');
+  const document = makeDocument(text);
+  const offset = text.indexOf('label(count)') + 2;
+  const hover = provider.provideHover(document, document.positionAt(offset));
+  assert.ok(hover, 'hover answers for a fn call');
+  const rendered = Array.isArray(hover.contents) ? hover.contents.map((part) => part.value).join(' ') : hover.contents.value;
+  assert.ok(rendered.includes('fn label(n: number): string'), rendered);
+  assert.ok(rendered.includes('Returns `string`'), rendered);
+});
+
+test('completion provider: product. inside @click offers interface fields', () => {
+  const { registered } = loadExtension();
+  const text = [
+    '<script>',
+    '  interface Product {',
+    '    name: string',
+    '    price: number',
+    '    tags: string[]',
+    '  }',
+    '  let products: Product[] = []',
+    '</script>',
+    '<template>',
+    '  @for product in products',
+    '  <button @click="product.">x</button>',
+    '  @end',
+    '</template>',
+  ].join('\n');
+  const found = completionsFor(registered, text, '@click="product.');
+  assert.ok(found.includes('name'), found.join(', '));
+  assert.ok(found.includes('price'), found.join(', '));
+  assert.ok(found.includes('tags'), found.join(', '));
+});
+
+test('completion provider: res. after fetch() offers data and status', () => {
+  const { registered } = loadExtension();
+  const text = [
+    '<script>',
+    '  let res = fetch("/api/products")',
+    '  res.',
+    '</script>',
+  ].join('\n');
+  const found = completionsFor(registered, text, 'res.');
+  assert.ok(found.includes('data'), found.join(', '));
+  assert.ok(found.includes('status'), found.join(', '));
+});
+
+test('completion provider: .rpl offers attribute names, .html does not', () => {
+  const { registered } = loadExtension();
+  const provider = registered.find((entry) => entry.triggers).provider;
+  const text = [
+    '<script>',
+    '  let count = 0',
+    '</script>',
+    '<template>',
+    '  <button cl',
+    '</template>',
+  ].join('\n');
+  const offset = text.indexOf('<button cl') + '<button cl'.length;
+
+  const rpl = makeDocument(text);
+  const items = provider.provideCompletionItems(rpl, rpl.positionAt(offset));
+  const found = (Array.isArray(items) ? items : items.items).map((item) => item.label);
+  assert.ok(found.includes('class'), found.join(', '));
+  assert.ok(found.includes('id'), found.join(', '));
+
+  // In `.html`, VS Code's own provider lists attributes with per-tag value
+  // hints; the extension stays out of the way instead of duplicating it.
+  const html = makeDocument(text, 'html');
+  const none = provider.provideCompletionItems(html, html.positionAt(offset));
+  assert.deepStrictEqual(Array.isArray(none) ? none : none.items, []);
+});
+
+test('completion provider: @ inside a tag offers event names', () => {
+  const { registered } = loadExtension();
+  const text = [
+    '<script>',
+    '  let count = 0',
+    '</script>',
+    '<template>',
+    '  <button @cl',
+    '</template>',
+  ].join('\n');
+  const found = completionsFor(registered, text, '<button @cl');
+  assert.ok(found.includes('click'), found.join(', '));
+  assert.ok(found.includes('input'), found.join(', '));
+});
+
+test('hover provider shows the event summary on @click', () => {
+  const { registered } = loadExtension();
+  const provider = registered.find((entry) => typeof entry.provider.provideHover === 'function').provider;
+  const text = [
+    '<script>',
+    '  let count = 0',
+    '</script>',
+    '<template>',
+    '  <button @click="count++">x</button>',
+    '</template>',
+  ].join('\n');
+  const document = makeDocument(text);
+  const offset = text.indexOf('@click') + 3;
+  const hover = provider.provideHover(document, document.positionAt(offset));
+  assert.ok(hover, 'hover answers for an event attribute');
+  const rendered = Array.isArray(hover.contents) ? hover.contents.map((part) => part.value).join(' ') : hover.contents.value;
+  assert.ok(rendered.includes('`@click`'), rendered);
+  assert.ok(rendered.includes('event attribute'), rendered);
+  assert.ok(rendered.includes('clicked'), rendered);
+});
+
+test('hover provider shows the field of a fetch response', () => {
+  const { registered } = loadExtension();
+  const provider = registered.find((entry) => typeof entry.provider.provideHover === 'function').provider;
+  const text = [
+    '<script>',
+    '  let res = fetch("/api/products")',
+    '  let status = res.status',
+    '</script>',
+  ].join('\n');
+  const document = makeDocument(text);
+  const offset = text.indexOf('res.status') + 6;
+  const hover = provider.provideHover(document, document.positionAt(offset));
+  assert.ok(hover, 'hover answers for a fetch response field');
+  const rendered = Array.isArray(hover.contents) ? hover.contents.map((part) => part.value).join(' ') : hover.contents.value;
+  assert.ok(rendered.includes('`status`'), rendered);
+  assert.ok(rendered.includes('field of `FetchResponse`'), rendered);
+  assert.ok(rendered.includes('Type: `number`'), rendered);
+});
+
+test('hover provider shows the field type on an interface member', () => {
+  const { registered } = loadExtension();
+  const provider = registered.find((entry) => typeof entry.provider.provideHover === 'function').provider;
+  const text = [
+    '<script>',
+    '  interface Product {',
+    '    name: string',
+    '    price: number',
+    '  }',
+    '  let products: Product[] = []',
+    '</script>',
+    '<template>',
+    '  @for product in products',
+    '  {{ product.name }}',
+    '  @end',
+    '</template>',
+  ].join('\n');
+  const document = makeDocument(text);
+  const offset = text.indexOf('product.name') + 'product.na'.length;
+  const hover = provider.provideHover(document, document.positionAt(offset));
+  assert.ok(hover, 'hover answers for a field');
+  const rendered = Array.isArray(hover.contents) ? hover.contents.map((part) => part.value).join(' ') : hover.contents.value;
+  assert.ok(rendered.includes('`name`'), rendered);
+  assert.ok(rendered.includes('field of `Product`'), rendered);
+  assert.ok(rendered.includes('Type: `string`'), rendered);
+});
+
+test('hover provider shows the method of a primitive', () => {
+  const { registered } = loadExtension();
+  const provider = registered.find((entry) => typeof entry.provider.provideHover === 'function').provider;
+  const text = [
+    '<script>',
+    '  let count = 0',
+    '</script>',
+    '<template>',
+    '  {{ count.to_string() }}',
+    '</template>',
+  ].join('\n');
+  const document = makeDocument(text);
+  const offset = text.indexOf('to_string') + 3;
+  const hover = provider.provideHover(document, document.positionAt(offset));
+  assert.ok(hover, 'hover answers for a primitive method');
+  const rendered = Array.isArray(hover.contents) ? hover.contents.map((part) => part.value).join(' ') : hover.contents.value;
+  assert.ok(rendered.includes('method of `number`'), rendered);
+  assert.ok(rendered.includes('to_string'), rendered);
 });

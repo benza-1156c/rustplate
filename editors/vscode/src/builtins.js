@@ -63,6 +63,48 @@ const DIRECTIVE_COMPLETIONS = [
   { label: 'endfor', insertText: 'endfor', summary: DIRECTIVES.endfor.summary },
 ];
 
+/// Event attributes offered after `@` inside a tag: `@click="handler"`.
+///
+/// The engine passes any event name to the client's `addEventListener`, so
+/// this is the curated set of standard DOM events that templates reach for.
+/// Inside a tag, completion inserts the whole attribute, `="handler"`,
+/// because the engine requires it. At the start of a line an event name is
+/// invalid (the parser reads a line-start `@` as a directive), so these
+/// items only appear inside a tag.
+const EVENTS = {
+  click: 'Fires when the element is clicked.',
+  dblclick: 'Fires on a double-click (deprecated, prefer two `click` events).',
+  input: 'Fires on every change to an input field.',
+  change: 'Fires when a form control changes and loses focus.',
+  submit: 'Fires when a form is submitted.',
+  keydown: 'Fires when a key is pressed.',
+  keyup: 'Fires when a key is released.',
+  focus: 'Fires when the element gains keyboard focus.',
+  blur: 'Fires when the element loses keyboard focus.',
+  mousedown: 'Fires when a mouse button is pressed.',
+  mouseup: 'Fires when a mouse button is released.',
+  mousemove: 'Fires as the pointer moves over the element.',
+  mouseover: 'Fires when the pointer enters the element or a child.',
+  mouseout: 'Fires when the pointer leaves the element and its children.',
+  mouseenter: 'Fires when the pointer enters the element (no bubbling).',
+  mouseleave: 'Fires when the pointer leaves the element (no bubbling).',
+  wheel: 'Fires when the mouse wheel is scrolled.',
+  scroll: 'Fires when the element scrolls.',
+  resize: 'Fires when the window is resized.',
+  contextmenu: 'Fires when the right-click menu is opened.',
+  load: 'Fires when a resource finishes loading (for example an `img`).',
+  error: 'Fires when a resource fails to load.',
+  dragstart: 'Fires when a drag begins.',
+  dragend: 'Fires when a drag ends.',
+  dragover: 'Fires while an item is dragged over the element.',
+  drop: 'Fires when a dragged item is dropped on the element.',
+  touchstart: 'Fires when a touch begins.',
+  touchend: 'Fires when a touch ends.',
+  transitionend: 'Fires when a CSS transition ends.',
+  animationend: 'Fires when a CSS animation ends.',
+};
+
+
 /// Functions the renderer always (or optionally) provides.
 const ENGINE_FUNCTIONS = [
   {
@@ -72,8 +114,9 @@ const ENGINE_FUNCTIONS = [
   },
   {
     name: 'fetch',
-    signature: 'fetch(url)',
-    summary: 'Loads data through the host\'s `Fetcher`. Without one installed the render fails with a clear error.',
+    signature: 'fetch(url) -> FetchResponse<T>',
+    summary:
+      'Loads data through the host\'s `Fetcher` and wraps it in an axios-like response envelope, `FetchResponse<T>`: `res.data` is the parsed JSON body, `res.status` the HTTP status (`200` unless the Fetcher reports one). Rendering is synchronous: it blocks until `fetch` answers, so there is no `loading` state to show, and a failed `fetch` fails the render — catching it is the host\'s job, not the template\'s. Annotate the body to chain it: `let res = fetch("/api/products")`, `let products: Product[] = res.data`, then `products[0].name` completes against `Product`. Without a Fetcher installed the render fails with a clear error.',
   },
 ];
 
@@ -155,6 +198,7 @@ function methodsFor(kind) {
 module.exports = {
   DIRECTIVES,
   DIRECTIVE_COMPLETIONS,
+  EVENTS,
   ENGINE_FUNCTIONS,
   COMMON_TYPES,
   SCRIPT_KEYWORDS,

@@ -9,6 +9,16 @@
 //
 // See editors/vscode/README.md.
 
+// The host-provided `fetch` and its axios-like response. The template
+// annotates the body it reads: `let res = fetch("/api/products")`, then
+// `let products: Product[] = res.data`.
+interface FetchResponse<T> {
+  data: T
+  status: number
+}
+
+declare function fetch<T>(url: string): FetchResponse<T>
+
 export interface Product {
   name: string
   price: number

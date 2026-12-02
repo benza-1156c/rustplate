@@ -3,6 +3,6 @@
   "name": "Rustplate (HTML injection)",
   "scopeName": "source.rustplate.injection",
   "comment": "Adds rustplate scopes to ordinary HTML files, so .html templates keep full HTML highlighting.",
-  "injectionSelector": "L:text.html.basic",
+  "injectionSelector": "L:text.html.basic, L:text.rustplate meta.tag",
   "patterns": [{ "include": "source.rustplate.inline" }]
 }

@@ -7,15 +7,14 @@
     tags?: string[]
   }
 
-  // Pretend this came from a database or an API client.
-  // `ref()` is optional: it is an identity on the server, and the client
-  // already wraps the state snapshot, so a plain `let` is enough.
-  let products: Product[] = []
-  let loading = true
-  let error = ""
-
-  products = fetch("https://api.example.com/products")
-  loading = false
+  // Fetch the products. `fetch` returns an axios-like response:
+  // `res.data` is the body, `res.status` the HTTP status. Rendering
+  // blocks until the Fetcher answers, so there is no `loading` state
+  // to show: it would never be observable. If the fetch fails the
+  // render fails with a clear error; catching it is the host's job,
+  // not the template's.
+  let res = fetch("https://api.example.com/products")
+  let products: Product[] = res.data
 
   let total = 0
   for product in products {
@@ -25,12 +24,7 @@
 
 <template>
   <h1>Products</h1>
-
-  @if loading
-  <p class="muted">Loading...</p>
-  @else if error
-  <p class="error">{{ error }}</p>
-  @else if products.length == 0
+  @if products.len() == 0
   <p class="muted">No products yet.</p>
   @else
   <ul>
@@ -58,10 +52,6 @@
 
   .muted {
     color: #666;
-  }
-
-  .error {
-    color: #b00020;
   }
 
   .index {

@@ -2,8 +2,8 @@
   "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
   "name": "Rustplate Script (injection)",
   "scopeName": "source.rustplate.script-injection",
-  "comment": "Injects the Rhai-only script forms into JavaScript scopes, so they are coloured inside JS blocks too (top-level patterns alone do not reach inside a JS `{ }` block). The patterns only match forms that are invalid JavaScript (`fn name`, `for item in items` without parentheses), so plain JS files are unaffected.",
-  "injectionSelector": "L:source.js",
+  "comment": "Colors the Rhai-only script forms (`fn name`, `for item in items`) inside JS blocks in <script>. VS Code only tries injections attached to the document's initial grammar, so this injects into text.rustplate and restricts itself to script blocks via the selector. The L: prefix makes these win ties against the JavaScript grammar's identifier match at the same position. The patterns only match forms that are invalid JavaScript, so template text is unaffected (the selector does not match there anyway).",
+  "injectionSelector": "L:source.rustplate.script",
   "patterns": [
     { "include": "#rhai-for-pair" },
     { "include": "#rhai-for" },
@@ -15,8 +15,8 @@
       "captures": {
         "1": { "name": "keyword.control.loop.rustplate" },
         "4": { "name": "variable.parameter.loop.rustplate" },
-        "7": { "name": "variable.parameter.index.rustplate" },
-        "11": { "name": "keyword.operator.rustplate" }
+        "8": { "name": "variable.parameter.index.rustplate" },
+        "12": { "name": "keyword.operator.rustplate" }
       }
     },
     "rhai-for": {

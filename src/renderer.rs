@@ -9,7 +9,7 @@ use crate::value::{
     json_to_dynamic,
 };
 use rhai::{Array, Dynamic, Engine, EvalAltResult, ImmutableString, Position, Scope, AST};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -26,9 +26,21 @@ type ExprCache = HashMap<String, AST>;
 /// receive data from the application (database, API client, cache, etc.) and
 /// pass it to [`Renderer::render`]. A `Fetcher` is useful for prototypes and
 /// static-site generation, but it is a blocking network call.
+///
+/// The template sees an axios-like response envelope: `res.data` is the
+/// parsed JSON body and `res.status` the HTTP status (`200` unless the
+/// implementation reports one). Failures still fail the render.
 pub trait Fetcher: Send + Sync {
     /// Fetch a URL and return parsed JSON.
     fn fetch(&self, url: &str) -> Result<Value, String>;
+
+    /// Fetch a URL and return the parsed JSON with the HTTP status that
+    /// accompanied it. Hosts that know the status ([`crate::HttpFetcher`])
+    /// override this; the default reports `200` because a successful `fetch`
+    /// did complete.
+    fn fetch_with_status(&self, url: &str) -> Result<(Value, u16), String> {
+        Ok((self.fetch(url)?, 200))
+    }
 }
 
 /// Resource limits applied to the Rhai engine.
@@ -147,15 +159,29 @@ impl RendererBuilder {
             text.chars().count() as i64
         });
 
+        // `array.join(sep)` is valid JavaScript and the editor suggests it
+        // after every array; Rhai does not have it, so provide it here.
+        engine.register_fn("join", |array: &mut Array, separator: String| {
+            array
+                .iter()
+                .map(|item| item.to_string())
+                .collect::<Vec<_>>()
+                .join(&separator)
+        });
+
         match self.fetcher {
             Some(fetcher) => {
                 engine.register_fn(
                     "fetch",
                     move |url: String| -> Result<Dynamic, Box<EvalAltResult>> {
-                        let value = fetcher.fetch(&url).map_err(|message| {
-                            runtime_error(format!("fetch(`{url}`) failed: {message}"))
-                        })?;
-                        Ok(json_to_dynamic(&value))
+                        // An axios-like response envelope: `res.data` is the
+                        // parsed JSON body, `res.status` the HTTP status.
+                        // Failures still fail the render, so a template that
+                        // runs has a usable body or says why not.
+                        let (value, status) = fetcher
+                            .fetch_with_status(&url)
+                            .map_err(|message| runtime_error(format!("fetch(`{url}`) failed: {message}")))?;
+                        Ok(json_to_dynamic(&json!({ "data": value, "status": status })))
                     },
                 );
             }

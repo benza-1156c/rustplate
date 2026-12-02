@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Build the extension's .vsix without npm.
+"""Build the extension's .vsix without vsce.
 
-`vsce` needs npm just to start, which this machine does not have, so this script
-writes the same archive by hand: a ZIP with the VSIX manifest, the content types
+`vsce` needs npm just to start, which this machine does not have, so this
+script writes the same archive by hand: a ZIP with the VSIX manifest, the content types
 and the extension files under `extension/`.
 
     python3 editors/vscode/scripts/build-vsix.py
@@ -17,7 +17,7 @@ import zipfile
 
 EXTENSION_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INCLUDED = ["package.json", "extension.js", "language-configuration.json", "README.md"]
-INCLUDED_DIRECTORIES = ["src", "syntaxes", "examples"]
+INCLUDED_DIRECTORIES = ["src", "syntaxes", "examples", "node_modules"]
 
 CONTENT_TYPES = """<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -60,7 +60,16 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
 def extension_files():
     files = list(INCLUDED)
     for directory in INCLUDED_DIRECTORIES:
-        for current, _, names in os.walk(os.path.join(EXTENSION_ROOT, directory)):
+        root = os.path.join(EXTENSION_ROOT, directory)
+        if not os.path.isdir(root):
+            # `node_modules` exists only after `bun install` (the extension's
+            # one dependency, vscode-html-languageservice). Without it the
+            # archive is still buildable; src/htmlData.js then offers no
+            # attribute completions instead of failing.
+            continue
+        for current, _, names in os.walk(root):
+            if directory == "node_modules" and os.path.relpath(current, root).split(os.sep)[0] == ".bin":
+                continue
             for name in sorted(names):
                 files.append(os.path.relpath(os.path.join(current, name), EXTENSION_ROOT))
     return files
