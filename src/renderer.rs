@@ -8,6 +8,7 @@ use crate::value::{
     dynamic_to_json, dynamic_to_string, escape_html_into, is_truthy, is_valid_identifier,
     json_to_dynamic,
 };
+use rhai::grain::{Compiler, Program, Vm};
 use rhai::{Array, Dynamic, Engine, EvalAltResult, ImmutableString, Map, Position, Scope, AST};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -219,20 +220,48 @@ impl RendererBuilder {
 /// render with this structure.
 pub struct Renderer {
     engine: Engine,
-    /// Parsed expressions, keyed by source. Compiling does not depend on the
-    /// template, so this survives across renders; the merged function AST
-    /// stays request-local.
+    /// Compiled expressions, keyed by source. Compiling does not depend on
+    /// the template, so this survives across renders; each render folds the
+    /// template's functions into a copy before running it.
     expressions: Mutex<HashMap<String, AST>>,
     /// Compiled `<script>` bodies, keyed by normalized source. A script only
     /// changes when the template does, so repeat renders skip compilation.
-    scripts: Mutex<HashMap<String, AST>>,
+    /// Both the AST (for its function definitions) and the bytecode are kept.
+    scripts: Mutex<HashMap<String, Arc<CompiledScript>>>,
     /// Generated client programs, keyed by template equality. Bounded, because
     /// a server usually renders a handful of templates.
     hydrations: Mutex<Vec<(Template, String)>>,
 }
 
-/// How many parsed expressions and generated programs a renderer keeps.
+/// How many compiled scripts, expressions and generated programs a
+/// renderer keeps.
 const CACHE_LIMIT: usize = 128;
+
+/// A `<script>` body, compiled once per renderer: the AST keeps the function
+/// definitions that template expressions are merged with, and the bytecode is
+/// what actually runs. Executing only borrows the bytecode, so one copy
+/// serves every render.
+struct CompiledScript {
+    /// Only the function definitions, with statements cleared.
+    functions: AST,
+    program: Program<'static>,
+}
+
+impl CompiledScript {
+    /// Keep the `fn` definitions of a script and drop everything that has
+    /// side effects, so a template expression can call the helpers without
+    /// re-running the script body.
+    fn functions_from(ast: &AST) -> AST {
+        let mut functions = ast.clone();
+        functions.clear_statements();
+        functions
+    }
+}
+
+/// Lower an AST to bytecode for the grain VM.
+fn to_program(ast: &AST) -> Program<'static> {
+    Compiler::new().compile(ast)
+}
 
 impl Default for Renderer {
     fn default() -> Self {
@@ -326,7 +355,6 @@ impl Renderer {
     ) -> Result<(String, Option<Value>), RenderError> {
         let mut scope = Scope::new();
         inject_data(&mut scope, data)?;
-
         // Functions declared in the script are evaluated once as part of the
         // script AST. `clear_statements` keeps only those definitions, so each
         // template expression can be merged with them and call user helpers
@@ -338,38 +366,44 @@ impl Renderer {
             }
 
             let normalized = script::normalize(&script.code);
-            let ast = {
-                let cached = self
+            // The compiled script is shared: cloning the `Arc` keeps it alive
+            // for this render without copying the bytecode or holding the lock
+            // while the VM runs.
+            let compiled = {
+                let mut cache = self
                     .scripts
                     .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .get(&normalized)
-                    .cloned();
-                match cached {
-                    Some(ast) => ast,
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                match cache.get(&normalized) {
+                    Some(compiled) => Arc::clone(compiled),
                     None => {
                         let ast = self
                             .engine
                             .compile(&normalized)
                             .map_err(|error| script_error(script, error.into()))?;
-                        let mut cache = self
-                            .scripts
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        if cache.len() < CACHE_LIMIT {
-                            cache.insert(normalized, ast.clone());
+                        // Bounded: a server renders a handful of templates,
+                        // so an evicted entry is simply compiled again if it
+                        // comes back.
+                        if cache.len() >= CACHE_LIMIT {
+                            if let Some(oldest) = cache.keys().next().cloned() {
+                                cache.remove(&oldest);
+                            }
                         }
-                        ast
+                        let compiled = Arc::new(CompiledScript {
+                            functions: CompiledScript::functions_from(&ast),
+                            program: to_program(&ast),
+                        });
+                        cache.insert(normalized, Arc::clone(&compiled));
+                        compiled
                     }
                 }
             };
-            self.engine
-                .run_ast_with_scope(&mut scope, &ast)
+
+            Vm::new(&self.engine)
+                .run_with_scope(&mut scope, &compiled.program)
                 .map_err(|error| script_error(script, error))?;
 
-            let mut functions_only = ast;
-            functions_only.clear_statements();
-            functions = Some(functions_only);
+            functions = Some(compiled.functions.clone());
         }
 
         // Snapshot the script scope before rendering. Hydration starts from
@@ -400,49 +434,65 @@ impl Renderer {
         functions: Option<&AST>,
         cache: &mut ExprCache,
     ) -> Result<Dynamic, RenderError> {
-        if !cache.contains_key(&expr.source) {
-            let expression = {
-                let shared = self
-                    .expressions
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+        let expression = match cache.get(&expr.source) {
+            Some(expression) => expression,
+            None => {
+                self.compile_expression(expr, functions, cache)?;
+                cache
                     .get(&expr.source)
-                    .cloned();
-                match shared {
-                    Some(expression) => expression,
-                    None => {
-                        let expression =
-                            self.engine
-                                .compile_expression(&expr.source)
-                                .map_err(|error| {
-                                    RenderError::expression_error(expr, error.to_string())
-                                })?;
-                        let mut shared = self
-                            .expressions
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        if shared.len() < CACHE_LIMIT {
-                            shared.insert(expr.source.clone(), expression.clone());
-                        }
-                        expression
-                    }
-                }
-            };
-            // Script functions are merged in so `{{ label(count) }}` can call
-            // them without re-running the script body.
-            let compiled = match functions {
-                Some(functions) => functions.merge(&expression),
-                None => expression,
-            };
-            cache.insert(expr.source.clone(), compiled);
-        }
-        let compiled = cache
-            .get(&expr.source)
-            .expect("expression was inserted above");
+                    .expect("compile_expression inserted it above")
+            }
+        };
 
         self.engine
-            .eval_ast_with_scope::<Dynamic>(scope, compiled)
+            .eval_ast_with_scope::<Dynamic>(scope, expression)
             .map_err(|error| RenderError::expression_error(expr, error.to_string()))
+    }
+
+    /// Compile an expression the first time this render asks for it, folding
+    /// in the script functions and keeping the result for the rest of the
+    /// render.
+    fn compile_expression(
+        &self,
+        expr: &Expr,
+        functions: Option<&AST>,
+        cache: &mut ExprCache,
+    ) -> Result<(), RenderError> {
+        let expression = {
+            let shared = self
+                .expressions
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(&expr.source)
+                .cloned();
+            match shared {
+                Some(expression) => expression,
+                None => {
+                    let expression = self
+                        .engine
+                        .compile_expression(&expr.source)
+                        .map_err(|error| RenderError::expression_error(expr, error.to_string()))?;
+                    let mut shared = self
+                        .expressions
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if shared.len() < CACHE_LIMIT {
+                        shared.insert(expr.source.clone(), expression.clone());
+                    }
+                    expression
+                }
+            }
+        };
+
+        // Script functions are merged in so `{{ label(count) }}` can call
+        // them without re-running the script body. Without them the cached
+        // AST is already the whole expression.
+        let compiled = match functions {
+            Some(functions) => functions.merge(&expression),
+            None => expression,
+        };
+        cache.insert(expr.source.clone(), compiled);
+        Ok(())
     }
 
     fn render_nodes(
@@ -451,6 +501,7 @@ impl Renderer {
         scope: &mut Scope,
         output: &mut String,
         functions: Option<&AST>,
+
         cache: &mut ExprCache,
     ) -> Result<(), RenderError> {
         for node in nodes {

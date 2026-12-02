@@ -80,9 +80,9 @@ println!("{}", hydrated.page());
 ```
 
 Parse once and keep the [`Renderer`] for the life of the server. It caches
-compiled scripts and expressions by source and generated client programs by
-template, so repeated renders skip Rhai compilation and JavaScript code
-generation. A
+compiled scripts (as Rhai Grain bytecode) and expressions by source, and
+generated client programs by template, so repeated renders skip Rhai
+compilation and JavaScript code generation. A
 one-shot [`Template::render`] / [`Template::hydrate`] builds a new renderer and
 pays that cost on every call.
 

@@ -243,7 +243,10 @@ rule: effects only re-run when a key they read changed.
 
 Rhai is the embedded, pure-Rust scripting language used **server-side only**:
 
-- the `<script>` block runs once per render, producing the state snapshot;
+- the `<script>` block is lowered to Rhai Grain bytecode once per
+  `Renderer` and runs on the VM once per render, producing the state snapshot;
+  template expressions stay on the AST interpreter because lowering short
+  expressions per render costs more than interpreting them;
 - every `{{ expr }}`, `@if cond`, `@for iterable` is evaluated with Rhai;
 - it provides arrays/maps, functions, sandbox limits
   (`max_operations`, call depth, string/array/map sizes) and no `unsafe`.

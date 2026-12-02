@@ -314,10 +314,12 @@ Measured using [`examples/bench.rs`](examples/bench.rs), which parses the templa
 
 | Mode                                                  | Avg Latency      | Throughput          |
 | ----------------------------------------------------- | ---------------- | ------------------- |
-| `Renderer::render` (SSR only)                         | **45.72 µs/op** | **21,872 renders/s** |
-| `Renderer::render_hydrated` (SSR + JS client codegen) | **66.92 µs/op** | **14,944 renders/s** |
+| `Renderer::render` (SSR only)                         | **42.29 µs/op** | **23,646 renders/s** |
+| `Renderer::render_hydrated` (SSR + JS client codegen) | **64.52 µs/op** | **15,499 renders/s** |
 
 _Actual throughput varies with template size, Rhai expression complexity, and network I/O if `fetch()` is used._
+
+The `<script>` block is lowered once to Rhai **Grain** bytecode (`rhai/grain`) and run on its VM, which removes the AST walk from the per-request path. Template expressions stay on the AST interpreter on purpose: they are tiny, and lowering each one per render cost more than interpreting it (measured on this page, ~2.5 µs vs ~1.7 µs for six expressions).
 
 ## Project Layout
 
@@ -327,7 +329,7 @@ src/
 ├── ast.rs          Public AST (Template, Node, Expr, EventBinding, Span)
 ├── error.rs        ParseError, RenderError, TemplateError with line/column spans
 ├── parser/         Section splitting, directives (@if/@for), interpolations, events
-├── renderer.rs     Rhai execution + cross-render expression/program caches → HTML
+├── renderer.rs     Rhai execution (Grain VM) + cross-render caches → HTML
 ├── script.rs       JS-friendly script normalization and TS type stripping
 ├── dom/            AST → DOM tree representation for client codegen
 ├── client/         Client JS codegen + runtime.js (signals/effects)
