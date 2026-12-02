@@ -1,0 +1,8 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Rustplate (HTML injection)",
+  "scopeName": "source.rustplate.injection",
+  "comment": "Adds rustplate scopes to ordinary HTML files, so .html templates keep full HTML highlighting.",
+  "injectionSelector": "L:text.html.basic",
+  "patterns": [{ "include": "source.rustplate.inline" }]
+}

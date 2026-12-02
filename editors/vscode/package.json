@@ -1,0 +1,75 @@
+{
+  "name": "rustplate",
+  "displayName": "Rustplate",
+  "description": "Syntax highlighting, completion, inline types and go-to-definition for rustplate templates.",
+  "version": "0.2.5",
+  "publisher": "rustplate",
+  "license": "MIT OR Apache-2.0",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:rustplate",
+    "onLanguage:html"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "rustplate",
+        "aliases": [
+          "Rustplate",
+          "rustplate"
+        ],
+        "extensions": [
+          ".rpl",
+          ".rustplate.html"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "rustplate",
+        "scopeName": "text.rustplate",
+        "path": "./syntaxes/rustplate.tmLanguage.json"
+      },
+      {
+        "scopeName": "source.rustplate.script",
+        "path": "./syntaxes/rustplate.script.tmLanguage.json"
+      },
+      {
+        "scopeName": "source.rustplate.inline",
+        "path": "./syntaxes/rustplate.inline.tmLanguage.json"
+      },
+      {
+        "scopeName": "source.rustplate.injection",
+        "path": "./syntaxes/rustplate.injection.tmLanguage.json",
+        "injectTo": [
+          "text.html.basic"
+        ]
+      },
+      {
+        "scopeName": "source.rustplate.script-injection",
+        "path": "./syntaxes/rustplate.script-injection.tmLanguage.json",
+        "injectTo": [
+          "source.js"
+        ]
+      }
+    ],
+    "configuration": {
+      "title": "Rustplate",
+      "properties": {
+        "rustplate.typesFile": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "Path to a `.d.ts` file with the template's types, relative to the workspace folder. Empty means look for `rustplate.d.ts` in the workspace root or in `types/`. The file is only read by the editor: nothing in it runs at render time."
+        }
+      }
+    }
+  }
+}

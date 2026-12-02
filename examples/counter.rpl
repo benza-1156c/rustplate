@@ -1,0 +1,13 @@
+<script>
+  // Functions and the template are rendered by Rhai on the server and by
+  // generated JavaScript in the browser.
+  fn label(n) {
+    "Clicked " + n + " times"
+  }
+
+  let count = 0
+</script>
+
+<template>
+  <button @click="count++">{{ label(count) }}</button>
+</template>

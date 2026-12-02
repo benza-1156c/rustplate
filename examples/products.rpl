@@ -1,0 +1,77 @@
+<script>
+  // The shape of one product. The engine ignores this declaration; the editor
+  // uses it for completion and hover, so `product.` offers `name` and `price`.
+  interface Product {
+    name: string
+    price: number
+    tags?: string[]
+  }
+
+  // Pretend this came from a database or an API client.
+  // `ref()` is optional: it is an identity on the server, and the client
+  // already wraps the state snapshot, so a plain `let` is enough.
+  let products: Product[] = []
+  let loading = true
+  let error = ""
+
+  products = fetch("https://api.example.com/products")
+  loading = false
+
+  let total = 0
+  for product in products {
+    total += product.price
+  }
+</script>
+
+<template>
+  <h1>Products</h1>
+
+  @if loading
+  <p class="muted">Loading...</p>
+  @else if error
+  <p class="error">{{ error }}</p>
+  @else if products.length == 0
+  <p class="muted">No products yet.</p>
+  @else
+  <ul>
+    @for (product, i) in products
+    <li>
+      <span class="index">{{ i + 1 }}.</span>
+      <strong>{{ product.name }}</strong>
+      <span class="price">${{ product.price }}</span>
+    </li>
+    @end
+  </ul>
+  <p class="total">Total: ${{ total }}</p>
+  @end
+</template>
+
+<style scoped>
+  body {
+    font-family: system-ui, sans-serif;
+    margin: 2rem;
+  }
+
+  ul {
+    padding-left: 1.25rem;
+  }
+
+  .muted {
+    color: #666;
+  }
+
+  .error {
+    color: #b00020;
+  }
+
+  .index {
+    color: #999;
+    margin-right: 0.25rem;
+  }
+
+  .price,
+  .total {
+    color: #0a7;
+    font-variant-numeric: tabular-nums;
+  }
+</style>

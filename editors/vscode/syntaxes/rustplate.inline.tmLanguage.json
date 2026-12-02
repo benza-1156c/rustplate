@@ -1,0 +1,118 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Rustplate Inline",
+  "scopeName": "source.rustplate.inline",
+  "comment": "Rules shared by the standalone grammar and the HTML injection. Expression bodies reuse the JavaScript grammar: the template dialect is a Rhai/JS subset, so JS scopes are the closest match.",
+  "patterns": [
+    { "include": "#interpolation-comment" },
+    { "include": "#interpolation-raw" },
+    { "include": "#interpolation" },
+    { "include": "#line-comment" },
+    { "include": "#for-directive" },
+    { "include": "#directive" },
+    { "include": "#event-attribute" }
+  ],
+  "repository": {
+    "interpolation-comment": {
+      "begin": "\\{\\{!",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.comment.begin.rustplate" }
+      },
+      "end": "\\}\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.comment.end.rustplate" }
+      },
+      "name": "comment.block.rustplate"
+    },
+    "interpolation-raw": {
+      "begin": "\\{\\{\\{",
+      "beginCaptures": {
+        "0": { "name": "punctuation.section.interpolation.begin.rustplate" }
+      },
+      "end": "\\}\\}\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.section.interpolation.end.rustplate" }
+      },
+      "contentName": "meta.embedded.expression.rustplate",
+      "name": "meta.interpolation.raw.rustplate",
+      "patterns": [{ "include": "source.js" }]
+    },
+    "interpolation": {
+      "begin": "\\{\\{",
+      "beginCaptures": {
+        "0": { "name": "punctuation.section.interpolation.begin.rustplate" }
+      },
+      "end": "\\}\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.section.interpolation.end.rustplate" }
+      },
+      "contentName": "meta.embedded.expression.rustplate",
+      "name": "meta.interpolation.rustplate",
+      "patterns": [{ "include": "source.js" }]
+    },
+    "line-comment": {
+      "begin": "^(\\s*)(@#)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.whitespace.leading.rustplate" },
+        "2": { "name": "punctuation.definition.comment.rustplate" }
+      },
+      "contentName": "comment.line.number-sign.rustplate",
+      "end": "$"
+    },
+    "for-directive": {
+      "begin": "^(\\s*)(@)(for)\\b",
+      "beginCaptures": {
+        "1": { "name": "punctuation.whitespace.leading.rustplate" },
+        "2": { "name": "punctuation.definition.directive.rustplate" },
+        "3": { "name": "keyword.control.directive.rustplate" }
+      },
+      "end": "$",
+      "patterns": [
+        {
+          "match": "\\(\\s*([A-Za-z_$][A-Za-z0-9_$]*)\\s*,\\s*([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\)",
+          "captures": {
+            "1": { "name": "variable.parameter.loop.rustplate" },
+            "2": { "name": "variable.parameter.index.rustplate" }
+          }
+        },
+        {
+          "match": "\\b([A-Za-z_$][A-Za-z0-9_$]*)\\b(?=\\s+in\\b)",
+          "captures": {
+            "1": { "name": "variable.parameter.loop.rustplate" }
+          }
+        },
+        {
+          "match": "\\bin\\b",
+          "name": "keyword.operator.rustplate"
+        },
+        { "include": "source.js" }
+      ]
+    },
+    "directive": {
+      "begin": "^(\\s*)(@)(else\\s+if|else|endif|endfor|end|if)\\b",
+      "beginCaptures": {
+        "1": { "name": "punctuation.whitespace.leading.rustplate" },
+        "2": { "name": "punctuation.definition.directive.rustplate" },
+        "3": { "name": "keyword.control.directive.rustplate" }
+      },
+      "end": "$",
+      "patterns": [{ "include": "source.js" }]
+    },
+    "event-attribute": {
+      "begin": "(@)([A-Za-z][A-Za-z0-9_:.-]*)(\\s*)(=)(\\s*)(\")",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.directive.rustplate" },
+        "2": { "name": "entity.other.attribute-name.event.rustplate" },
+        "3": { "name": "punctuation.separator.key-value.rustplate" },
+        "4": { "name": "keyword.operator.assignment.rustplate" },
+        "6": { "name": "punctuation.definition.string.begin.rustplate" }
+      },
+      "end": "\"",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.string.end.rustplate" }
+      },
+      "contentName": "meta.embedded.expression.rustplate",
+      "patterns": [{ "include": "source.js" }]
+    }
+  }
+}

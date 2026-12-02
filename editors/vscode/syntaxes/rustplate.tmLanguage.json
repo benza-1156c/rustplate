@@ -1,0 +1,34 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Rustplate",
+  "scopeName": "text.rustplate",
+  "comment": "Standalone language for .rpl files: the <script> block and rustplate rules first (they must win over HTML), then the full HTML grammar. The script block is matched here so its content uses source.rustplate.script instead of plain JavaScript.",
+  "patterns": [
+    { "include": "#script-block" },
+    { "include": "source.rustplate.inline" },
+    { "include": "text.html.basic" }
+  ],
+  "repository": {
+    "script-block": {
+      "begin": "(?i)(<)(script)(\\b[^>]*)?(>)",
+      "beginCaptures": {
+        "0": { "name": "meta.tag.metadata.script.start.html" },
+        "1": { "name": "punctuation.definition.tag.begin.html" },
+        "2": { "name": "entity.name.tag.html" },
+        "4": { "name": "punctuation.definition.tag.end.html" }
+      },
+      "end": "(?i)(</)(script)(\\s*)(>)",
+      "endCaptures": {
+        "0": { "name": "meta.tag.metadata.script.end.html" },
+        "1": { "name": "punctuation.definition.tag.begin.html" },
+        "2": { "name": "entity.name.tag.html" },
+        "4": { "name": "punctuation.definition.tag.end.html" }
+      },
+      "name": "meta.embedded.block.html",
+      "contentName": "source.rustplate.script",
+      "patterns": [
+        { "include": "source.rustplate.script" }
+      ]
+    }
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Rustplate Script",
+  "scopeName": "source.rustplate.script",
+  "comment": "The <script> dialect: Rhai plus TypeScript declarations. JavaScript scopes do most of the work; the patterns here win for the Rhai-only forms JavaScript does not know: `fn`, and `for item in items` without parentheses (JavaScript colours that `for` as a plain variable, so it looks uncoloured).",
+  "patterns": [
+    { "include": "#rhai-for-pair" },
+    { "include": "#rhai-for" },
+    { "include": "#rhai-function" },
+    { "include": "source.js" }
+  ],
+  "repository": {
+    "rhai-for-pair": {
+      "match": "\\b(for)\\b(\\s*\\()(\\s*)([A-Za-z_$][A-Za-z0-9_$]*)(\\s*)(,)(\\s*)([A-Za-z_$][A-Za-z0-9_$]*)(\\s*)(\\))(\\s*)(\\bin\\b)",
+      "captures": {
+        "1": { "name": "keyword.control.loop.rustplate" },
+        "4": { "name": "variable.parameter.loop.rustplate" },
+        "7": { "name": "variable.parameter.index.rustplate" },
+        "11": { "name": "keyword.operator.rustplate" }
+      }
+    },
+    "rhai-for": {
+      "match": "\\b(for)\\b(\\s+)([A-Za-z_$][A-Za-z0-9_$]*)(\\s+)(\\bin\\b)",
+      "captures": {
+        "1": { "name": "keyword.control.loop.rustplate" },
+        "3": { "name": "variable.parameter.loop.rustplate" },
+        "5": { "name": "keyword.operator.rustplate" }
+      }
+    },
+    "rhai-function": {
+      "match": "\\b(fn)\\b(\\s+)([A-Za-z_$][A-Za-z0-9_$]*)",
+      "captures": {
+        "1": { "name": "storage.type.function.rustplate" },
+        "3": { "name": "entity.name.function.rustplate" }
+      }
+    }
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Rustplate Script (injection)",
+  "scopeName": "source.rustplate.script-injection",
+  "comment": "Injects the Rhai-only script forms into JavaScript scopes, so they are coloured inside JS blocks too (top-level patterns alone do not reach inside a JS `{ }` block). The patterns only match forms that are invalid JavaScript (`fn name`, `for item in items` without parentheses), so plain JS files are unaffected.",
+  "injectionSelector": "L:source.js",
+  "patterns": [
+    { "include": "#rhai-for-pair" },
+    { "include": "#rhai-for" },
+    { "include": "#rhai-function" }
+  ],
+  "repository": {
+    "rhai-for-pair": {
+      "match": "\\b(for)\\b(\\s*\\()(\\s*)([A-Za-z_$][A-Za-z0-9_$]*)(\\s*)(,)(\\s*)([A-Za-z_$][A-Za-z0-9_$]*)(\\s*)(\\))(\\s*)(\\bin\\b)",
+      "captures": {
+        "1": { "name": "keyword.control.loop.rustplate" },
+        "4": { "name": "variable.parameter.loop.rustplate" },
+        "7": { "name": "variable.parameter.index.rustplate" },
+        "11": { "name": "keyword.operator.rustplate" }
+      }
+    },
+    "rhai-for": {
+      "match": "\\b(for)\\b(\\s+)([A-Za-z_$][A-Za-z0-9_$]*)(\\s+)(\\bin\\b)",
+      "captures": {
+        "1": { "name": "keyword.control.loop.rustplate" },
+        "3": { "name": "variable.parameter.loop.rustplate" },
+        "5": { "name": "keyword.operator.rustplate" }
+      }
+    },
+    "rhai-function": {
+      "match": "\\b(fn)\\b(\\s+)([A-Za-z_$][A-Za-z0-9_$]*)",
+      "captures": {
+        "1": { "name": "storage.type.function.rustplate" },
+        "3": { "name": "entity.name.function.rustplate" }
+      }
+    }
+  }
+}

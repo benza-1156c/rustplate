@@ -1,0 +1,88 @@
+== html ==
+<div>
+  <ul>
+      <li class="row">0. A</li>
+      <li class="row">1. B</li>
+  </ul>
+</div>
+== state ==
+{
+  "data": {},
+  "items": [
+    {
+      "name": "A"
+    },
+    {
+      "name": "B"
+    }
+  ]
+}
+== client ==
+$rp_data = {"data":{},"items":[{"name":"A"},{"name":"B"}]};
+const $rp_state = $rp_state_proxy();
+function _r1(item, i) {
+  with ($rp_state) {
+    const _owned = [];
+    const _tx2 = document.createTextNode("      ");
+    const _el1 = document.createElement("li");
+    _el1.setAttribute("class", "row");
+    const _tx3 = document.createTextNode("");
+    _el1.appendChild(_tx3);
+    $rp_effect(function() { _tx3.nodeValue = $rp_str(i); }, _owned);
+    const _tx4 = document.createTextNode(". ");
+    _el1.appendChild(_tx4);
+    const _tx5 = document.createTextNode("");
+    _el1.appendChild(_tx5);
+    $rp_effect(function() { _tx5.nodeValue = $rp_str(item.name); }, _owned);
+    const _tx6 = document.createTextNode("\n");
+    return {
+      nodes: [_tx2, _el1, _tx6],
+      dispose: function() { $rp_dispose(_owned); }
+    };
+  }
+}
+function _r0() {
+  with ($rp_state) {
+    const _owned = [];
+    const _tx0 = document.createTextNode("\n  ");
+    const _el0 = document.createElement("ul");
+    const _tx1 = document.createTextNode("\n");
+    _el0.appendChild(_tx1);
+    const _cm0 = document.createComment("");
+    _el0.appendChild(_cm0);
+    $rp_for(_cm0, function() { return $rp_iter(items); }, _r1, true, _owned);
+    const _tx7 = document.createTextNode("  ");
+    _el0.appendChild(_tx7);
+    const _tx8 = document.createTextNode("\n");
+    return {
+      nodes: [_tx0, _el0, _tx8],
+      dispose: function() { $rp_dispose(_owned); }
+    };
+  }
+}
+
+if (typeof document !== "undefined") {
+  $rp_root = _r0();
+  var $rp_host = $rp_host_element();
+  if ($rp_host) {
+    $rp_mount($rp_host, $rp_root.nodes);
+    $rp_mounted = true;
+    $rp_ready = true;
+    $rp_flush();
+  }
+}
+if (typeof globalThis !== "undefined") {
+  globalThis.__rustplate = {
+    state: $rp_state,
+    root: $rp_root,
+    mount: function(host) {
+      if (!$rp_root || !host) return;
+      $rp_mount(host, $rp_root.nodes);
+      $rp_mounted = true;
+      $rp_ready = true;
+      $rp_flush();
+    },
+    flush: function() { $rp_flush(); }
+  };
+}
+})();

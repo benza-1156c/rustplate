@@ -1,0 +1,12 @@
+<script>
+  let items = ref([])
+  items = [#{ name: "A" }, #{ name: "B" }]
+</script>
+
+<template>
+  <ul>
+    @for (item, i) in items
+      <li class="row">{{ i }}. {{ item.name }}</li>
+    @end
+  </ul>
+</template>

@@ -1,0 +1,60 @@
+== html ==
+<div>
+  <button>Clicked 0 times</button>
+</div>
+== state ==
+{
+  "count": 0,
+  "data": {}
+}
+== client ==
+$rp_data = {"count":0,"data":{}};
+const $rp_state = $rp_state_proxy();
+with ($rp_state) {
+  $rp_state.label = function label(n) { return "Clicked " + n + " times" };
+}
+function _r0() {
+  with ($rp_state) {
+    const _owned = [];
+    const _tx0 = document.createTextNode("\n  ");
+    const _el0 = document.createElement("button");
+    const _on0 = function(event) {
+      count++
+    };
+    _el0.addEventListener("click", _on0);
+    const _tx1 = document.createTextNode("");
+    _el0.appendChild(_tx1);
+    $rp_effect(function() { _tx1.nodeValue = $rp_str(label(count)); }, _owned);
+    const _tx2 = document.createTextNode("\n");
+    return {
+      nodes: [_tx0, _el0, _tx2],
+      dispose: function() { $rp_dispose(_owned); }
+    };
+  }
+}
+
+if (typeof document !== "undefined") {
+  $rp_root = _r0();
+  var $rp_host = $rp_host_element();
+  if ($rp_host) {
+    $rp_mount($rp_host, $rp_root.nodes);
+    $rp_mounted = true;
+    $rp_ready = true;
+    $rp_flush();
+  }
+}
+if (typeof globalThis !== "undefined") {
+  globalThis.__rustplate = {
+    state: $rp_state,
+    root: $rp_root,
+    mount: function(host) {
+      if (!$rp_root || !host) return;
+      $rp_mount(host, $rp_root.nodes);
+      $rp_mounted = true;
+      $rp_ready = true;
+      $rp_flush();
+    },
+    flush: function() { $rp_flush(); }
+  };
+}
+})();

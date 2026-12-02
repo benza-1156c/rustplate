@@ -1,0 +1,31 @@
+[package]
+name = "rustplate"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "A small, Vue-like server-side template engine for Rust"
+license = "MIT OR Apache-2.0"
+keywords = ["template", "ssr", "rhai", "vue"]
+categories = ["template-engine"]
+
+[dependencies]
+rhai = { version = "1.23", features = ["sync"] }
+serde_json = "1"
+thiserror = "2"
+
+[dependencies.ureq]
+version = "2.12"
+optional = true
+
+[features]
+default = []
+# Enables `HttpFetcher`, which is a small blocking GET client for templates
+# that intentionally use `fetch(...)` in their <script> block.
+http = ["dep:ureq"]
+
+[dev-dependencies]
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+strip = true

@@ -1,0 +1,62 @@
+== html ==
+<div>
+  <p class="lead warm" title="Ben"><b>bold</b></p>
+  <input type="text" value="Ben">
+</div>
+== state ==
+{
+  "cls": "warm",
+  "data": {},
+  "html": "<b>bold</b>",
+  "name": "Ben"
+}
+== client ==
+$rp_data = {"cls":"warm","data":{},"html":"\u003cb>bold\u003c/b>","name":"Ben"};
+const $rp_state = $rp_state_proxy();
+function _r0() {
+  with ($rp_state) {
+    const _owned = [];
+    const _tx0 = document.createTextNode("\n  ");
+    const _el0 = document.createElement("p");
+    $rp_effect(function() { $rp_attr(_el0, "class", "lead " + $rp_str(cls)); }, _owned);
+    $rp_effect(function() { $rp_attr(_el0, "title", $rp_str(name)); }, _owned);
+    const _cm0 = document.createComment("");
+    _el0.appendChild(_cm0);
+    $rp_effect(function() { $rp_html(_cm0, $rp_str(html)); }, _owned);
+    const _tx1 = document.createTextNode("\n  ");
+    const _el1 = document.createElement("input");
+    _el1.setAttribute("type", "text");
+    $rp_effect(function() { $rp_prop(_el1, "value", $rp_str(name)); }, _owned);
+    const _tx2 = document.createTextNode("\n");
+    return {
+      nodes: [_tx0, _el0, _tx1, _el1, _tx2],
+      dispose: function() { $rp_dispose(_owned); }
+    };
+  }
+}
+
+if (typeof document !== "undefined") {
+  $rp_root = _r0();
+  var $rp_host = $rp_host_element();
+  if ($rp_host) {
+    $rp_mount($rp_host, $rp_root.nodes);
+    $rp_mounted = true;
+    $rp_ready = true;
+    $rp_flush();
+  }
+}
+if (typeof globalThis !== "undefined") {
+  globalThis.__rustplate = {
+    state: $rp_state,
+    root: $rp_root,
+    mount: function(host) {
+      if (!$rp_root || !host) return;
+      $rp_mount(host, $rp_root.nodes);
+      $rp_mounted = true;
+      $rp_ready = true;
+      $rp_flush();
+    },
+    flush: function() { $rp_flush(); }
+  };
+}
+})();
