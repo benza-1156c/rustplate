@@ -191,7 +191,8 @@ FULL
 fn array_join_matches_the_method_table() {
     // The editor offers `join()` after every array; it must run on the
     // server exactly as it runs in the browser (`tags.join(", ")`).
-    let rendered = rustplate::render("{{ tags.join(\"-\") }}", &json!({ "tags": ["a", 1, "b"] })).unwrap();
+    let rendered =
+        rustplate::render("{{ tags.join(\"-\") }}", &json!({ "tags": ["a", 1, "b"] })).unwrap();
     assert_eq!(rendered, "a-1-b");
 }
 
@@ -507,7 +508,10 @@ fn keeps_increments_in_client_handlers() {
     let template = Template::parse(source).unwrap();
     let hydrated = template.hydrate(&json!({})).unwrap();
 
-    assert!(hydrated.js.contains("count++"), "client keeps the JS operator");
+    assert!(
+        hydrated.js.contains("count++"),
+        "client keeps the JS operator"
+    );
     assert!(hydrated.html.contains(">0<"));
 }
 
@@ -520,4 +524,109 @@ fn rejects_increment_inside_an_expression() {
         error.to_string().contains("whole statement"),
         "unexpected error: {error}"
     );
+}
+#[test]
+fn repeated_renders_are_identical_and_keep_utf8() {
+    // The renderer caches parsed expressions and the hydration program across
+    // renders; nothing about one request may leak into the next.
+    let source = r#"<script>
+let count = 0
+fn label(step) {
+    "ครั้งที่ " + step + " 🎉"
+}
+</script>
+<template>
+  <button @click="count = count + 1">{{ label(count) }}</button>
+  <p title="{{ name }}">{{ name }} &amp; {{ name }}</p>
+</template>"#;
+    let template = Template::parse(source).unwrap();
+    let renderer = Renderer::new();
+
+    let first = renderer
+        .render(&template, &json!({ "name": "<Bee & 'A'>" }))
+        .unwrap();
+    let second = renderer
+        .render(&template, &json!({ "name": "<Bee & 'A'>" }))
+        .unwrap();
+    let other = renderer
+        .render(&template, &json!({ "name": "คนอื่น" }))
+        .unwrap();
+
+    assert_eq!(first, second, "a repeated render must match the first one");
+    assert!(first.contains("ครั้งที่ 0 🎉"), "unescaped text: {first}");
+    assert!(
+        first.contains("&lt;Bee &amp; &#39;A&#39;&gt; &amp; &lt;Bee &amp; &#39;A&#39;&gt;"),
+        "escaped text: {first}"
+    );
+    assert!(other.contains("คนอื่น"), "utf-8 text: {other}");
+
+    let hydrated_first = renderer
+        .render_hydrated(&template, &json!({ "name": "Bee" }))
+        .unwrap();
+    let hydrated_second = renderer
+        .render_hydrated(&template, &json!({ "name": "Bee" }))
+        .unwrap();
+    assert_eq!(hydrated_first.js, hydrated_second.js);
+    assert_eq!(hydrated_first.html, hydrated_second.html);
+}
+
+#[test]
+fn hydration_matches_the_server_markup() {
+    let source = r#"<script>
+let name = "Ada"
+let items = ["a", "b"]
+</script>
+<template>
+  <h1 class="{{ name }}">{{ name }}</h1>
+  @for item in items
+  <li>{{ item }}</li>
+  @end
+</template>"#;
+    let template = Template::parse(source).unwrap();
+    let hydrated = Renderer::new()
+        .render_hydrated(&template, &json!({}))
+        .unwrap();
+
+    assert!(
+        hydrated.html.contains("<h1 class=\"Ada\">Ada</h1>"),
+        "server markup: {}",
+        hydrated.html
+    );
+    assert!(
+        hydrated.html.contains("<li>a</li>") && hydrated.html.contains("<li>b</li>"),
+        "loop markup: {}",
+        hydrated.html
+    );
+    assert!(
+        !hydrated.html.contains("rustplate-state"),
+        "the snapshot comment must not reach the markup: {}",
+        hydrated.html
+    );
+    assert!(
+        hydrated.program.contains("$rp_data = "),
+        "the program carries the state"
+    );
+}
+#[test]
+fn expression_cache_keeps_each_template_functions_separate() {
+    // Expressions are cached by source, but script functions are per
+    // template. Reusing `{{ label() }}` across two templates must not make
+    // the second one call the first template's function.
+    let first = Template::parse(
+        r#"<script>
+fn label() { "first" }
+</script><template>{{ label() }}</template>"#,
+    )
+    .unwrap();
+    let second = Template::parse(
+        r#"<script>
+fn label() { "second" }
+</script><template>{{ label() }}</template>"#,
+    )
+    .unwrap();
+    let renderer = Renderer::new();
+
+    assert_eq!(renderer.render(&first, &json!({})).unwrap(), "first");
+    assert_eq!(renderer.render(&second, &json!({})).unwrap(), "second");
+    assert_eq!(renderer.render(&first, &json!({})).unwrap(), "first");
 }

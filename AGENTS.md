@@ -57,12 +57,21 @@ source .html
 ```
 
 `Template::hydrate` / `Renderer::render_hydrated` returns
-`Hydrated { html, js, state }`:
+`Hydrated { html, js, program, state }`:
 
 - `html` — SSR output wrapped in a **plain** `<div>` (the mount host),
 - `state` — JSON snapshot of the script scope after SSR,
-- `js` — classic script (uses `with`, so it cannot be a module) that rebuilds
-  the DOM and mounts it over the host.
+- `program` — the generated program without the runtime (`$rp_data` filled
+  with `state`),
+- `js` — `RUNTIME_JS` + `program`: a classic script (uses `with`, so it cannot
+  be a module) that rebuilds the DOM and mounts it over the host.
+
+Generation is two steps: `codegen::program(template)` produces the program
+with a marker where the snapshot goes, and `codegen::merge(program, state)`
+fills it in. All three depend only on the template, so `Renderer` caches
+compiled scripts (keyed by normalized source), parsed expressions (keyed by
+source), and the program (keyed by `Template` equality) across renders;
+per-request data never enters a cache and locks are held only for lookups.
 
 ## Module map
 
@@ -79,7 +88,7 @@ source .html
 | `src/parser/directives/for_loop.rs` | `@for` — the reference block directive. |
 | `src/parser/interpolation.rs` | `{{ }}`, `{{{ }}}`, `{{! comment }}`. |
 | `src/parser/events.rs` | `@click="..."` → internal `data-rp-on-click="<id>"` marker. |
-| `src/events.rs` | Server-side removal of those markers (`strip_event_attributes`). |
+| `src/events.rs` | Server-side removal of those markers (`strip_event_attributes`, `Cow`: borrows the text when there is nothing to strip). |
 | `src/dom/mod.rs` | `Dom` tree types + builder (element stack, comments, directives). |
 | `src/dom/markup.rs` | Tag/attribute parsing; interpolations inside attribute values. |
 | `src/dom/entities.rs` | HTML entity decoding for `setAttribute` values. |
@@ -89,7 +98,7 @@ source .html
 | `src/client/runtime.js` | Client runtime: proxy/signals/effects, `$rp_if`, `$rp_for`, DOM helpers. |
 | `src/client/js.rs` | String/JSON embedding, `</script>` escaping. |
 | `src/client/transpile/` | Rhai→JS for the shared subset (`for`, `if`/`while`, `.to_string()`, implicit return). |
-| `src/renderer.rs` | `Renderer`, `RendererBuilder`, `Fetcher`, `Limits`; Rhai setup. |
+| `src/renderer.rs` | `Renderer` (plus its cross-render script/expression/program caches), `RendererBuilder`, `Fetcher`, `Limits`; Rhai setup. |
 | `src/script.rs` | Script normalization (`const`/`var` → `let`, `function` → `fn`, optional `;`); strips TypeScript type syntax (`interface`, `type`, annotations); rejects `:=`. |
 | `src/value.rs` | JSON ↔ Rhai, stringify, truthiness, HTML escaping. |
 | `src/http.rs` | `HttpFetcher` behind the `http` feature (blocking, opt-in). |
@@ -119,8 +128,11 @@ source .html
    caller supplied a `Fetcher`.
 9. **Errors carry spans.** New parse/render errors must include line/column.
 10. **`:=` stays rejected** with the clear message from `script::reject_removed_syntax`.
-11. **No `unsafe`** (`#![forbid(unsafe_code)]`) and no global state in the
-    renderer; keep it `Sync` and request-local.
+11. **No `unsafe`** (`#![forbid(unsafe_code)`) and no global state in the
+    renderer; keep it `Sync` and request-local. Caches are fields of one
+    `Renderer`, keyed only by template-independent input (script and
+    expression source, `Template` equality), hold nothing request-specific,
+    and never keep a lock while Rhai runs.
 12. **Directives register, they do not grow the parser.** One file in
     `parser/directives/` plus one line in `block_directives!`; a continuation
     such as `@else` is one line in `CONTINUATIONS` plus `continuation()`.

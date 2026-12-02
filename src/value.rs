@@ -121,17 +121,34 @@ pub(crate) fn is_truthy(value: &Dynamic) -> bool {
     true
 }
 
+/// Escape text for HTML, copying runs of ordinary characters in one go.
+///
+/// Only five ASCII bytes are special, so the loop jumps between them with
+/// `memchr`-style scans instead of pushing one `char` at a time. UTF-8 is
+/// safe: every special character is ASCII and never appears inside a
+/// multi-byte sequence.
 pub(crate) fn escape_html_into(text: &str, output: &mut String) {
-    for character in text.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            '"' => output.push_str("&quot;"),
-            '\'' => output.push_str("&#39;"),
-            _ => output.push(character),
-        }
+    let bytes = text.as_bytes();
+    let mut copied = 0;
+    let mut index = 0;
+    while index < bytes.len() {
+        let escape = match bytes[index] {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'"' => "&quot;",
+            b'\'' => "&#39;",
+            _ => {
+                index += 1;
+                continue;
+            }
+        };
+        output.push_str(&text[copied..index]);
+        output.push_str(escape);
+        index += 1;
+        copied = index;
     }
+    output.push_str(&text[copied..]);
 }
 
 pub(crate) fn is_valid_identifier(name: &str) -> bool {

@@ -73,19 +73,30 @@ function configuredTypesFile(document) {
 
 /// `rustplate.d.ts` in the workspace root, in `types/`, or nearby.
 function nearbyTypesFile(document) {
-  const root = workspaceRootFor(document);
-  if (!root) {
-    return undefined;
-  }
-
-  for (const candidate of [path.join(root, TYPES_FILENAME), path.join(root, 'types', TYPES_FILENAME)]) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
+    const root = workspaceRootFor(document);
+    if (!root) {
+        return undefined;
     }
-  }
 
-  return searchForTypes(root);
+    if (nearbyCache.root === root) {
+        return nearbyCache.file;
+    }
+
+    for (const candidate of [path.join(root, TYPES_FILENAME), path.join(root, 'types', TYPES_FILENAME)]) {
+        if (fs.existsSync(candidate)) {
+            nearbyCache = { root: root, file: candidate };
+            return candidate;
+        }
+    }
+
+    const found = searchForTypes(root);
+    nearbyCache = { root: root, file: found };
+    return found;
 }
+
+/// A workspace's declarations file does not change just because the document
+/// does, so the breadth-first search runs once per root.
+let nearbyCache = { root: '', file: undefined };
 
 /// Breadth-first, so a declarations file near the templates wins over a deeper
 /// one (a sample shipped inside a tool's folder, for example).
@@ -144,10 +155,21 @@ function typesFromFile(file) {
 /// then `interface` / `type` declarations and typed `let` lines written inside
 /// the template itself, later declarations winning.
 function typeIndexFor(document) {
-  const text = document.getText();
-  const file = configuredTypesFile(document) || nearbyTypesFile(document);
-  const fromFile = file ? typesFromFile(file) || TypeIndex.parse('') : TypeIndex.parse('');
-  const declared = declarations(text);
+    const file = configuredTypesFile(document) || nearbyTypesFile(document);
+    const stamp = fileStamp(file);
+    const key = document.uri.toString();
+    if (
+        typeIndexCache.key === key &&
+        typeIndexCache.version === document.version &&
+        typeIndexCache.file === file &&
+        typeIndexCache.stamp === stamp
+    ) {
+        return typeIndexCache.index;
+    }
+
+    const text = document.getText();
+    const fromFile = file ? typesFromFile(file) || TypeIndex.parse('') : TypeIndex.parse('');
+    const declared = declarations(text);
 
   // Copy: `fromFile` is cached and must stay exactly the file's declarations.
   const combined = new TypeIndex(
@@ -169,9 +191,32 @@ function typeIndexFor(document) {
       combined.globals.set(name.name, name.inferred);
     }
   }
-
-  return combined;
+    typeIndexCache = {
+        key: key,
+        version: document.version,
+        file: file,
+        stamp: stamp,
+        index: combined,
+    };
+    return combined;
 }
+
+/// Modification time of the declarations file, so editing it invalidates the
+/// cached index even when the template did not change.
+function fileStamp(file) {
+    if (!file) {
+        return '';
+    }
+    try {
+        const stat = fs.statSync(file);
+        return String(stat.mtimeMs) + ':' + String(stat.size);
+    } catch (error) {
+        return '';
+    }
+}
+
+/// Last combined index, keyed by document version and declarations file.
+let typeIndexCache = { key: '', version: -1, file: undefined, stamp: '', index: TypeIndex.parse('') };
 
 /// Markdown list of an interface's members.
 function memberLines(members) {

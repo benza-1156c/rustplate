@@ -26,6 +26,7 @@ mod js;
 mod transpile;
 
 use crate::ast::Template;
+use crate::error::RenderError;
 use serde_json::Value;
 
 /// The client runtime (`runtime.js`) as a standalone classic script.
@@ -118,14 +119,21 @@ fn escape_attribute(value: &str) -> String {
         .replace('<', "&lt;")
 }
 
-pub(crate) fn generate(template: &Template, state: &Value, body: &str) -> Hydrated {
-    let generated = codegen::generate(template, state);
+/// Build the standalone client program for a template.
+pub(crate) fn program(template: &Template) -> Result<String, RenderError> {
+    codegen::program(template)
+}
+
+/// Finish a hydrated page: fill the snapshot into the program and wrap the
+/// rendered body in its host element.
+pub(crate) fn hydrate(program: &str, state: Value, body: &str) -> Hydrated {
+    let generated = codegen::merge(program, &state);
     Hydrated {
         // The wrapper is also the mount host. It has no attribute: the runtime
         // discovers it as the element before its own `<script>` tag.
         html: format!("<div>{body}</div>"),
         js: generated.js,
         program: generated.program,
-        state: state.clone(),
+        state,
     }
 }

@@ -145,12 +145,7 @@ fn parse_function(source: &str, start: usize, keyword: &str) -> Option<(Function
 }
 
 /// Byte offset of the bracket matching the one at `open_at`.
-pub(super) fn find_matching(
-    source: &str,
-    open_at: usize,
-    open: u8,
-    close: u8,
-) -> Option<usize> {
+pub(super) fn find_matching(source: &str, open_at: usize, open: u8, close: u8) -> Option<usize> {
     let mut position = open_at;
     let mut depth = 0usize;
     let mut quote: Option<char> = None;

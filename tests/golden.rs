@@ -46,7 +46,8 @@ fn fixtures() -> Vec<PathBuf> {
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| {
-            path.extension().is_some_and(|extension| extension == "html")
+            path.extension()
+                .is_some_and(|extension| extension == "html")
                 && !path
                     .file_name()
                     .unwrap_or_default()
@@ -62,7 +63,11 @@ fn fixtures() -> Vec<PathBuf> {
 fn fixtures_match_their_snapshots() {
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
     let paths = fixtures();
-    assert!(!paths.is_empty(), "no fixtures in {}", golden_dir().display());
+    assert!(
+        !paths.is_empty(),
+        "no fixtures in {}",
+        golden_dir().display()
+    );
 
     let mut compared = 0;
     for path in paths {

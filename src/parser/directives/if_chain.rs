@@ -68,7 +68,8 @@ impl IfChain {
                     Some(header.span),
                 ));
             }
-            let offset = header.text_start + (text.len() - after_if.len())
+            let offset = header.text_start
+                + (text.len() - after_if.len())
                 + (after_if.len() - after_if.trim_start().len());
             Some(Expr::new(condition, header.span_at(offset)))
         };

@@ -56,7 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### Production SSR (parse once, render many)
 
-In a web server, parse the template once into a `Template` and reuse a `Renderer` across requests:
+In a web server, parse the template once into a `Template` and reuse a `Renderer` across requests. The renderer caches compiled scripts, parsed expressions, and the generated hydration program, so later renders skip Rhai compilation and client code generation:
 
 ```rust
 use rustplate::{Renderer, Template};
@@ -90,7 +90,8 @@ use serde_json::json;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let source = include_str!("examples/counter.rpl");
     let template = Template::parse(source)?;
-    let hydrated = Renderer::new().render_hydrated(&template, &json!({}))?;
+    let renderer = Renderer::new();
+    let hydrated = renderer.render_hydrated(&template, &json!({}))?;
 
     // Full HTML document ready to serve
     println!("{}", hydrated.page());
@@ -313,8 +314,8 @@ Measured using [`examples/bench.rs`](examples/bench.rs), which parses the templa
 
 | Mode                                                  | Avg Latency      | Throughput          |
 | ----------------------------------------------------- | ---------------- | ------------------- |
-| `Renderer::render` (SSR only)                         | **102.26 µs/op** | **9,779 renders/s** |
-| `Renderer::render_hydrated` (SSR + JS client codegen) | **157.88 µs/op** | **6,334 renders/s** |
+| `Renderer::render` (SSR only)                         | **45.72 µs/op** | **21,872 renders/s** |
+| `Renderer::render_hydrated` (SSR + JS client codegen) | **66.92 µs/op** | **14,944 renders/s** |
 
 _Actual throughput varies with template size, Rhai expression complexity, and network I/O if `fetch()` is used._
 
@@ -326,7 +327,7 @@ src/
 ├── ast.rs          Public AST (Template, Node, Expr, EventBinding, Span)
 ├── error.rs        ParseError, RenderError, TemplateError with line/column spans
 ├── parser/         Section splitting, directives (@if/@for), interpolations, events
-├── renderer.rs     Rhai execution + per-render ExprCache → HTML
+├── renderer.rs     Rhai execution + cross-render expression/program caches → HTML
 ├── script.rs       JS-friendly script normalization and TS type stripping
 ├── dom/            AST → DOM tree representation for client codegen
 ├── client/         Client JS codegen + runtime.js (signals/effects)

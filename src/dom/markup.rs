@@ -152,9 +152,7 @@ fn parse_parts(value: &str, exprs: &[(bool, String)]) -> Vec<Part> {
                 if let Ok(index) = digits.parse::<usize>() {
                     if let Some((raw, source)) = exprs.get(index) {
                         if !literal.is_empty() {
-                            parts.push(Part::Text(decode_entities(&std::mem::take(
-                                &mut literal,
-                            ))));
+                            parts.push(Part::Text(decode_entities(&std::mem::take(&mut literal))));
                         }
                         parts.push(Part::Expr {
                             source: source.clone(),

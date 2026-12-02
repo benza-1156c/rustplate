@@ -68,7 +68,8 @@ pub(crate) fn normalize(source: &str) -> String {
 
         let rendered = rewrite_increment(trimmed_code).unwrap_or_else(|| trimmed_code.to_string());
         output.push_str(&rendered);
-        if should_insert_semicolon(&scan, next_significant(&lines, index)) && !rendered.ends_with(';')
+        if should_insert_semicolon(&scan, next_significant(&lines, index))
+            && !rendered.ends_with(';')
         {
             output.push(';');
         }
@@ -411,8 +412,9 @@ pub(crate) fn reject_removed_syntax(source: &str) -> Option<ScriptDiagnostic> {
         if let Some(at) = increment {
             if rewrite_increment(code.trim()).is_none() {
                 return Some(ScriptDiagnostic {
-                    message: "`++`/`--` is only supported as a whole statement; write `name = name + 1`"
-                        .to_string(),
+                    message:
+                        "`++`/`--` is only supported as a whole statement; write `name = name + 1`"
+                            .to_string(),
                     line: index + 1,
                     column: code[..at].chars().count() + 1,
                 });
@@ -492,7 +494,10 @@ mod tests {
         assert_eq!(normalize("++count"), "count = count + 1;");
         assert_eq!(normalize("--count;"), "count = count - 1;");
         assert_eq!(normalize("item.count++"), "item.count = item.count + 1;");
-        assert_eq!(normalize("items[i].total++"), "items[i].total = items[i].total + 1;");
+        assert_eq!(
+            normalize("items[i].total++"),
+            "items[i].total = items[i].total + 1;"
+        );
     }
 
     #[test]

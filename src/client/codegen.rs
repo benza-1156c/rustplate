@@ -7,6 +7,11 @@
 //! ```
 //!
 //! and the runtime only re-runs the effects whose state keys changed.
+//!
+//! Generation happens in two steps. [`program`] builds the program for a
+//! template and leaves [`merge`]'s marker where the state snapshot goes;
+//! [`merge`] fills that marker in. Both are pure functions of the template,
+//! so `Renderer` keeps the program and only pays for it on the first render.
 
 use crate::ast::{EventBinding, Template};
 use crate::dom::{self, Attr, Dom, Part};
@@ -22,6 +27,9 @@ use super::transpile::{
 
 const RUNTIME: &str = include_str!("runtime.js");
 
+/// Where the state snapshot goes in a program.
+const STATE_MARKER: &str = "\u{0}";
+
 /// Generated JavaScript for one template.
 pub(crate) struct Generated {
     /// Runtime plus program: one standalone script.
@@ -31,7 +39,8 @@ pub(crate) struct Generated {
     pub(crate) program: String,
 }
 
-pub(crate) fn generate(template: &Template, state: &Value) -> Generated {
+/// Build a program without the state snapshot.
+pub(crate) fn program(template: &Template) -> Result<String, crate::RenderError> {
     let tree = dom::build(&template.nodes);
     let mut generator = Generator::new(&template.events);
     let root = generator.region(&tree, &[]);
@@ -39,7 +48,7 @@ pub(crate) fn generate(template: &Template, state: &Value) -> Generated {
     let mut program = String::with_capacity(2048);
     program.push_str("(function(){\n");
 
-    let _ = writeln!(program, "$rp_data = {};", json_for_script(state));
+    let _ = writeln!(program, "$rp_data = {STATE_MARKER};");
     program.push_str("const $rp_state = $rp_state_proxy();\n");
 
     // Functions declared in the script run in the browser too. Top-level state
@@ -55,7 +64,7 @@ pub(crate) fn generate(template: &Template, state: &Value) -> Generated {
             program.push_str("with ($rp_state) {\n");
             let _ = writeln!(
                 program,
-                "  $rp_state.{} = function {}({}) {{ {} }};",
+                "$rp_state.{} = function {}({}) {{ {} }};",
                 function.name, function.name, params, body
             );
             program.push_str("}\n");
@@ -94,14 +103,18 @@ pub(crate) fn generate(template: &Template, state: &Value) -> Generated {
     program.push_str(&emitter.into_string());
     program.push_str("})();\n");
 
+    Ok(program)
+}
+
+/// Fill the state snapshot into a program built by [`program`].
+pub(crate) fn merge(program: &str, state: &Value) -> Generated {
+    let program = program.replace(STATE_MARKER, &json_for_script(state));
     let mut js = String::with_capacity(RUNTIME.len() + program.len() + 1);
     js.push_str(RUNTIME);
     js.push('\n');
     js.push_str(&program);
-
     Generated { js, program }
 }
-
 /// Names of the generated closure variables.
 ///
 /// One counter per kind keeps the output readable: `_el0`, `_tx1`, `_cm2`,
@@ -115,7 +128,6 @@ struct Names {
     listener: usize,
     region: usize,
 }
-
 struct Generator<'a> {
     events: &'a [EventBinding],
     names: Names,
@@ -137,7 +149,6 @@ impl<'a> Generator<'a> {
             functions: Vec::new(),
         }
     }
-
     /// Compile a node list into a region function and return its name.
     ///
     /// The function returns `{ nodes, dispose }` and owns its effects through
@@ -386,21 +397,21 @@ impl<'a> Generator<'a> {
                         .iter()
                         .map(|part| match part {
                             Part::Text(text) => js_string_literal(text),
-                            Part::Expr { source, .. } => format!("$rp_str({})", js_expr(source)),
+                            Part::Expr { source, .. } => {
+                                format!("$rp_str({})", js_expr(source))
+                            }
                         })
                         .collect::<Vec<_>>()
                         .join(" + ");
 
                     // `value`/`checked` must be written as properties, or a
                     // user edit would be reverted on the next update pass.
-                    let update = if matches!(
-                        name.as_str(),
-                        "value" | "checked" | "selected" | "disabled"
-                    ) {
-                        format!("$rp_prop({var}, {}, {value});", js_string_literal(name))
-                    } else {
-                        format!("$rp_attr({var}, {}, {value});", js_string_literal(name))
-                    };
+                    let update =
+                        if matches!(name.as_str(), "value" | "checked" | "selected" | "disabled") {
+                            format!("$rp_prop({var}, {}, {value});", js_string_literal(name))
+                        } else {
+                            format!("$rp_attr({var}, {}, {value});", js_string_literal(name))
+                        };
                     line(
                         &mut region.code,
                         2,

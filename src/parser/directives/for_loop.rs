@@ -69,9 +69,9 @@ fn parse_header(header: &Header<'_>) -> Result<(String, Option<String>, Expr), P
     let base = header.text_start;
 
     let (item, index, rest, rest_at) = if text.starts_with('(') {
-        let close = text
-            .find(')')
-            .ok_or_else(|| ParseError::new("missing `)` in `@for` target", Some(header.span_at(base))))?;
+        let close = text.find(')').ok_or_else(|| {
+            ParseError::new("missing `)` in `@for` target", Some(header.span_at(base)))
+        })?;
         let inside = &text[1..close];
         let mut parts = inside.split(',');
         let item = parts.next().unwrap_or("").trim();

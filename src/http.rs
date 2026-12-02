@@ -138,8 +138,8 @@ impl HttpFetcher {
             ));
         }
 
-        let value =
-            serde_json::from_str(&body).map_err(|error| format!("response is not valid JSON: {error}"))?;
+        let value = serde_json::from_str(&body)
+            .map_err(|error| format!("response is not valid JSON: {error}"))?;
         Ok((value, status))
     }
 }

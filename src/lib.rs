@@ -73,10 +73,18 @@ let template = rustplate::Template::parse(
        </template>"#,
 )?;
 
-let hydrated = rustplate::Renderer::new().render_hydrated(&template, &json!({}))?;
+let renderer = rustplate::Renderer::new();
+let hydrated = renderer.render_hydrated(&template, &json!({}))?;
 println!("{}", hydrated.page());
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+Parse once and keep the [`Renderer`] for the life of the server. It caches
+compiled scripts and expressions by source and generated client programs by
+template, so repeated renders skip Rhai compilation and JavaScript code
+generation. A
+one-shot [`Template::render`] / [`Template::hydrate`] builds a new renderer and
+pays that cost on every call.
 
 The client-side subset is deliberately smaller than full Rhai:
 
@@ -138,6 +146,9 @@ impl Template {
     }
 
     /// Render with a default [`Renderer`] (`fetch` disabled, default limits).
+    ///
+    /// This creates a throwaway renderer, so it gets no warm cache. In a server
+    /// loop, parse once and call [`Renderer::render`] on a reused renderer.
     pub fn render(&self, data: &Value) -> Result<String, RenderError> {
         Renderer::new().render(self, data)
     }
@@ -149,6 +160,10 @@ impl Template {
 
     /// Render and generate the client rendering runtime with a default
     /// [`Renderer`].
+    ///
+    /// This creates a throwaway renderer, so it gets no warm cache. In a server
+    /// loop, parse once and call [`Renderer::render_hydrated`] on a reused
+    /// renderer.
     pub fn hydrate(&self, data: &Value) -> Result<Hydrated, RenderError> {
         Renderer::new().render_hydrated(self, data)
     }
@@ -156,8 +171,8 @@ impl Template {
 
 /// Parse and render in one call.
 ///
-/// Reuse [`Template::parse`] + [`Renderer::render`] in a server loop; parsing on
-/// every request is wasted work.
+/// Reuse [`Template::parse`] + [`Renderer::render`] in a server loop; parsing
+/// and renderer setup on every request are wasted work.
 pub fn render(source: &str, data: &Value) -> Result<String, TemplateError> {
     Ok(Template::parse(source)?.render(data)?)
 }

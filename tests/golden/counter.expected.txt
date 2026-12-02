@@ -11,7 +11,7 @@
 $rp_data = {"count":0,"data":{}};
 const $rp_state = $rp_state_proxy();
 with ($rp_state) {
-  $rp_state.label = function label(n) { return "Clicked " + n + " times" };
+$rp_state.label = function label(n) { return "Clicked " + n + " times" };
 }
 function _r0() {
   with ($rp_state) {

@@ -8,16 +8,17 @@ use crate::value::{
     dynamic_to_json, dynamic_to_string, escape_html_into, is_truthy, is_valid_identifier,
     json_to_dynamic,
 };
-use rhai::{Array, Dynamic, Engine, EvalAltResult, ImmutableString, Position, Scope, AST};
-use serde_json::{Value, json};
+use rhai::{Array, Dynamic, Engine, EvalAltResult, ImmutableString, Map, Position, Scope, AST};
+use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-/// Compiled expressions for one render.
+/// Compiled template expressions.
 ///
-/// Template expressions are compiled lazily and reused across loop iterations.
-/// The cache is local to a render so the renderer stays `Sync` and one request
-/// can never observe another request's compiled code.
+/// Every `{{ expr }}`, `@if` condition and `@for` iterable is parsed once per
+/// render (or once per prepared template) and reused across loop iterations.
+/// The cache belongs to one render, so the renderer stays `Sync` and one
+/// request can never observe another request's code.
 type ExprCache = HashMap<String, AST>;
 
 /// Loads data for a template that calls `fetch("...")` in its `<script>` block.
@@ -178,9 +179,10 @@ impl RendererBuilder {
                         // parsed JSON body, `res.status` the HTTP status.
                         // Failures still fail the render, so a template that
                         // runs has a usable body or says why not.
-                        let (value, status) = fetcher
-                            .fetch_with_status(&url)
-                            .map_err(|message| runtime_error(format!("fetch(`{url}`) failed: {message}")))?;
+                        let (value, status) =
+                            fetcher.fetch_with_status(&url).map_err(|message| {
+                                runtime_error(format!("fetch(`{url}`) failed: {message}"))
+                            })?;
                         Ok(json_to_dynamic(&json!({ "data": value, "status": status })))
                     },
                 );
@@ -201,7 +203,12 @@ impl RendererBuilder {
             configure(&mut engine);
         }
 
-        Renderer { engine }
+        Renderer {
+            engine,
+            expressions: Mutex::new(HashMap::new()),
+            scripts: Mutex::new(HashMap::new()),
+            hydrations: Mutex::new(Vec::new()),
+        }
     }
 }
 
@@ -212,7 +219,20 @@ impl RendererBuilder {
 /// render with this structure.
 pub struct Renderer {
     engine: Engine,
+    /// Parsed expressions, keyed by source. Compiling does not depend on the
+    /// template, so this survives across renders; the merged function AST
+    /// stays request-local.
+    expressions: Mutex<HashMap<String, AST>>,
+    /// Compiled `<script>` bodies, keyed by normalized source. A script only
+    /// changes when the template does, so repeat renders skip compilation.
+    scripts: Mutex<HashMap<String, AST>>,
+    /// Generated client programs, keyed by template equality. Bounded, because
+    /// a server usually renders a handful of templates.
+    hydrations: Mutex<Vec<(Template, String)>>,
 }
+
+/// How many parsed expressions and generated programs a renderer keeps.
+const CACHE_LIMIT: usize = 128;
 
 impl Default for Renderer {
     fn default() -> Self {
@@ -236,7 +256,10 @@ impl Renderer {
     /// Top-level keys of an object become Rhai variables. The whole object is
     /// also available as `data`, including keys that are not valid identifiers.
     pub fn render(&self, template: &Template, data: &Value) -> Result<String, RenderError> {
-        self.render_with_state(template, data).map(|(html, _)| html)
+        // Nothing here needs the state snapshot: skip the JSON conversion
+        // and drop the scope as soon as the markup is done.
+        self.render_body(template, data, &mut ExprCache::new(), false)
+            .map(|(html, _)| html)
     }
 
     /// Render a template and generate the client runtime that hydrates it.
@@ -254,15 +277,53 @@ impl Renderer {
         template: &Template,
         data: &Value,
     ) -> Result<Hydrated, RenderError> {
-        let (body, state) = self.render_with_state(template, data)?;
-        Ok(client::generate(template, &state, &body))
+        let mut cache = ExprCache::new();
+        let (body, state) = self.render_body(template, data, &mut cache, true)?;
+        let state = state.expect("hydration keeps the state snapshot");
+        let program = self.hydration_program(template)?;
+
+        Ok(client::hydrate(&program, state, &body))
     }
 
-    fn render_with_state(
+    /// Generated client program for a template, cached across renders.
+    ///
+    /// Code generation walks the whole AST and builds several kilobytes of
+    /// JavaScript. A template is immutable, so the program only changes when
+    /// the template does; equality is checked before a cached copy is used.
+    fn hydration_program(&self, template: &Template) -> Result<String, RenderError> {
+        let cached = self
+            .hydrations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .find(|(cached, _)| cached == template)
+            .map(|(_, program)| program.clone());
+        if let Some(program) = cached {
+            return Ok(program);
+        }
+
+        let program = client::program(template)?;
+        let mut cache = self
+            .hydrations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if cache.len() >= CACHE_LIMIT {
+            cache.remove(0);
+        }
+        cache.push((template.clone(), program.clone()));
+        Ok(program)
+    }
+
+    /// Run the script and render the nodes.
+    ///
+    /// Returns the markup and the script scope after rendering.
+    fn render_body(
         &self,
         template: &Template,
         data: &Value,
-    ) -> Result<(String, Value), RenderError> {
+        cache: &mut ExprCache,
+        keep_state: bool,
+    ) -> Result<(String, Option<Value>), RenderError> {
         let mut scope = Scope::new();
         inject_data(&mut scope, data)?;
 
@@ -277,11 +338,31 @@ impl Renderer {
             }
 
             let normalized = script::normalize(&script.code);
-            let ast = self
-                .engine
-                .compile(&normalized)
-                .map_err(|error| script_error(script, error.into()))?;
-
+            let ast = {
+                let cached = self
+                    .scripts
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .get(&normalized)
+                    .cloned();
+                match cached {
+                    Some(ast) => ast,
+                    None => {
+                        let ast = self
+                            .engine
+                            .compile(&normalized)
+                            .map_err(|error| script_error(script, error.into()))?;
+                        let mut cache = self
+                            .scripts
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if cache.len() < CACHE_LIMIT {
+                            cache.insert(normalized, ast.clone());
+                        }
+                        ast
+                    }
+                }
+            };
             self.engine
                 .run_ast_with_scope(&mut scope, &ast)
                 .map_err(|error| script_error(script, error))?;
@@ -291,13 +372,24 @@ impl Renderer {
             functions = Some(functions_only);
         }
 
-        // Snapshot the script scope before rendering. Hydration starts from the
-        // same values, so client and server agree on the first paint.
-        let state = collect_state(&scope);
+        // Snapshot the script scope before rendering. Hydration starts from
+        // the values the markup was rendered with, and an SSR-only render
+        // never pays for the JSON conversion.
+        let state = if keep_state {
+            Some(collect_state(&scope))
+        } else {
+            None
+        };
 
-        let mut cache = ExprCache::new();
         let mut output = String::new();
-        self.render_nodes(&template.nodes, &mut scope, &mut output, functions.as_ref(), &mut cache)?;
+        self.render_nodes(
+            &template.nodes,
+            &mut scope,
+            &mut output,
+            functions.as_ref(),
+            cache,
+        )?;
+
         Ok((output, state))
     }
 
@@ -308,21 +400,42 @@ impl Renderer {
         functions: Option<&AST>,
         cache: &mut ExprCache,
     ) -> Result<Dynamic, RenderError> {
-        let Some(functions) = functions else {
-            return self
-                .engine
-                .eval_expression_with_scope::<Dynamic>(scope, &expr.source)
-                .map_err(|error| RenderError::expression_error(expr, error.to_string()));
-        };
-
         if !cache.contains_key(&expr.source) {
-            let expression = self
-                .engine
-                .compile_expression(&expr.source)
-                .map_err(|error| RenderError::expression_error(expr, error.to_string()))?;
-            cache.insert(expr.source.clone(), functions.merge(&expression));
+            let expression = {
+                let shared = self
+                    .expressions
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .get(&expr.source)
+                    .cloned();
+                match shared {
+                    Some(expression) => expression,
+                    None => {
+                        let expression =
+                            self.engine
+                                .compile_expression(&expr.source)
+                                .map_err(|error| {
+                                    RenderError::expression_error(expr, error.to_string())
+                                })?;
+                        let mut shared = self
+                            .expressions
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if shared.len() < CACHE_LIMIT {
+                            shared.insert(expr.source.clone(), expression.clone());
+                        }
+                        expression
+                    }
+                }
+            };
+            // Script functions are merged in so `{{ label(count) }}` can call
+            // them without re-running the script body.
+            let compiled = match functions {
+                Some(functions) => functions.merge(&expression),
+                None => expression,
+            };
+            cache.insert(expr.source.clone(), compiled);
         }
-
         let compiled = cache
             .get(&expr.source)
             .expect("expression was inserted above");
@@ -423,14 +536,19 @@ fn collect_state(scope: &Scope) -> Value {
 fn inject_data(scope: &mut Scope, data: &Value) -> Result<(), RenderError> {
     match data {
         Value::Object(object) => {
-            for (key, value) in object {
+            // Convert the object once. The typed variables below are cloned
+            // from this map, so no value is converted a second time.
+            let full = json_to_dynamic(data).cast::<Map>();
+            for key in object.keys() {
                 if is_valid_identifier(key) {
-                    scope.push(key.as_str(), json_to_dynamic(value));
+                    if let Some(value) = full.get(key.as_str()) {
+                        scope.push(key.as_str(), value.clone());
+                    }
                 }
             }
             // Push `data` last so a top-level key literally named "data" does
             // not hide the full object.
-            scope.push("data", json_to_dynamic(data));
+            scope.push("data", full);
             Ok(())
         }
         Value::Null => {

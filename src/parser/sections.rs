@@ -100,10 +100,7 @@ pub(crate) struct Extracted {
     pub(crate) body: (usize, usize),
 }
 
-pub(crate) fn extract_sections(
-    source: &str,
-    lines: &LineIndex,
-) -> Result<Extracted, ParseError> {
+pub(crate) fn extract_sections(source: &str, lines: &LineIndex) -> Result<Extracted, ParseError> {
     let mut position = 0;
     let mut outside = Vec::new();
     let mut script: Option<(usize, usize)> = None;

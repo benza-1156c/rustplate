@@ -144,7 +144,10 @@ const host = rpHost();
 "#;
 
 fn hydrate(source: &str) -> rustplate::Hydrated {
-    Template::parse(source).unwrap().hydrate(&json!({})).unwrap()
+    Template::parse(source)
+        .unwrap()
+        .hydrate(&json!({}))
+        .unwrap()
 }
 
 #[test]
@@ -249,7 +252,10 @@ Promise.resolve().then(function() {
         stdout.contains("<div>\n<p>1</p>\n<p>3</p>\n</div>"),
         "unexpected DOM: {stdout}"
     );
-    assert!(stdout.contains(r#""writes":1"#), "unexpected updates: {stdout}");
+    assert!(
+        stdout.contains(r#""writes":1"#),
+        "unexpected updates: {stdout}"
+    );
 }
 
 #[test]
