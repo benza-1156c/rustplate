@@ -630,3 +630,79 @@ fn label() { "second" }
     assert_eq!(renderer.render(&second, &json!({})).unwrap(), "second");
     assert_eq!(renderer.render(&first, &json!({})).unwrap(), "first");
 }
+
+#[test]
+fn request_data_is_not_cached_between_renders() {
+    let template = Template::parse("<template>{{ name }}</template>").unwrap();
+    let renderer = Renderer::new();
+
+    assert_eq!(
+        renderer
+            .render(&template, &json!({ "name": "first" }))
+            .unwrap(),
+        "first"
+    );
+    assert_eq!(
+        renderer
+            .render(&template, &json!({ "name": "second" }))
+            .unwrap(),
+        "second"
+    );
+    assert_eq!(
+        renderer
+            .render(&template, &json!({ "name": "first" }))
+            .unwrap(),
+        "first"
+    );
+}
+
+#[test]
+fn fetch_runs_again_for_every_render() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct ChangingFetcher {
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl Fetcher for ChangingFetcher {
+        fn fetch(&self, _url: &str) -> Result<Value, String> {
+            let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+            Ok(json!([{ "name": format!("A{call}") }]))
+        }
+    }
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let renderer = Renderer::builder()
+        .fetcher(Arc::new(ChangingFetcher {
+            calls: Arc::clone(&calls),
+        }))
+        .build();
+    let template = Template::parse(
+        r#"<script>let products = fetch("https://api.test/products").data</script><template>{{ products[0].name }}</template>"#,
+    )
+    .unwrap();
+
+    assert_eq!(renderer.render(&template, &json!({})).unwrap(), "A1");
+    assert_eq!(renderer.render(&template, &json!({})).unwrap(), "A2");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn hydration_state_is_rebuilt_for_every_render() {
+    let template =
+        Template::parse("<script>let count = start</script><template>{{ count }}</template>")
+            .unwrap();
+    let renderer = Renderer::new();
+
+    let first = renderer
+        .render_hydrated(&template, &json!({ "start": 1 }))
+        .unwrap();
+    let second = renderer
+        .render_hydrated(&template, &json!({ "start": 2 }))
+        .unwrap();
+
+    assert!(first.html.contains('>') && first.html.contains('1'));
+    assert!(second.html.contains('>') && second.html.contains('2'));
+    assert!(first.program.contains("\"count\":1"));
+    assert!(second.program.contains("\"count\":2"));
+}
