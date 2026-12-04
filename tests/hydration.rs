@@ -553,3 +553,177 @@ fn run_node(source: &str) -> std::process::Output {
 
     child.wait_with_output().expect("node should finish")
 }
+
+#[test]
+fn client_renders_switch_empty_and_false_while() {
+    if !node_available() {
+        eprintln!("skipping: node is not installed");
+        return;
+    }
+
+    let source = r#"<script>
+let items = []
+let kind = "b"
+</script>
+<template>
+<ul>
+@for item in items
+<li>{{ item }}</li>
+@empty
+<li>empty</li>
+@end
+</ul>
+@switch kind
+@case "a"
+<p>A</p>
+@case "b"
+<p>B</p>
+@default
+<p>D</p>
+@end
+@while false
+<p>never</p>
+@end
+</template>"#;
+
+    let hydrated = hydrate(source);
+    assert!(hydrated.js.contains("$rp_switch("));
+    assert!(hydrated.js.contains("$rp_while("));
+
+    let tail = r#"
+process.stdout.write(rpSerialize(host));
+"#;
+    let result = run_node(&format!("{DOM_STUB}{}{tail}", hydrated.js));
+    assert!(
+        result.status.success(),
+        "node failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    let compact = stdout.split_whitespace().collect::<String>();
+    assert!(
+        compact.contains("<div><ul><li>empty</li></ul><p>B</p></div>"),
+        "unexpected DOM: {stdout}"
+    );
+}
+
+#[test]
+fn event_modifiers_run_before_the_handler() {
+    if !node_available() {
+        eprintln!("skipping: node is not installed");
+        return;
+    }
+
+    let source = r#"<script>
+let count = 0
+</script>
+<template>
+<button @click.self.stop.prevent.once="count = count + 1">{{ count }}</button>
+</template>"#;
+
+    let hydrated = hydrate(source);
+    assert!(hydrated.js.contains("event.target !== event.currentTarget"));
+    assert!(hydrated.js.contains("event.stopPropagation();"));
+    assert!(hydrated.js.contains("event.preventDefault();"));
+    assert!(hydrated.js.contains("once: true"));
+
+    let tail = r#"
+const button = rpElements(host)[0];
+let stopped = false;
+let prevented = false;
+const event = {
+  target: button,
+  currentTarget: button,
+  stopPropagation: function() { stopped = true; },
+  preventDefault: function() { prevented = true; }
+};
+button.listeners.click[0](event);
+Promise.resolve().then(function() {
+  process.stdout.write(rpSerialize(host) + "\n" + JSON.stringify({
+    stopped: stopped,
+    prevented: prevented
+  }));
+});
+"#;
+    let result = run_node(&format!("{DOM_STUB}{}{tail}", hydrated.js));
+    assert!(
+        result.status.success(),
+        "node failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    let compact = stdout.replace(['\n', ' ', '\t'], "");
+    assert!(
+        compact.contains("<div><button>1</button></div>"),
+        "{stdout}"
+    );
+    assert!(stdout.contains(r#""stopped":true"#), "{stdout}");
+    assert!(stdout.contains(r#""prevented":true"#), "{stdout}");
+}
+
+#[test]
+fn client_while_throws_instead_of_freezing() {
+    if !node_available() {
+        eprintln!("skipping: node is not installed");
+        return;
+    }
+
+    // SSR must succeed, so render a loop that is false on the server and
+    // then force the generated client into the guarded path.
+    let source = "<template>@while false\nx\n@end\n</template>";
+    let hydrated = hydrate(source);
+    let js = hydrated
+        .js
+        .replace("$rp_max_iterations = 10000;", "$rp_max_iterations = 3;")
+        .replace("$rp_truthy(false)", "$rp_truthy(true)");
+
+    let script = format!(
+        "{DOM_STUB}\ntry {{\n{js}\nprocess.stdout.write(\"no-error\");\n}} catch (error) {{\nprocess.stdout.write(String(error.message));\n}}"
+    );
+    let result = run_node(&script);
+    assert!(
+        result.status.success(),
+        "node failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        stdout.contains("`@while` exceeded the loop limit of 3"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn client_destructures_map_items() {
+    if !node_available() {
+        eprintln!("skipping: node is not installed");
+        return;
+    }
+
+    let source = r#"<script>
+let items = [#{ name: "A" }]
+</script><template>@for { name } in items
+<p>{{ name }}</p>
+@end</template>"#;
+    let hydrated = hydrate(source);
+    assert!(hydrated.html.contains("<p>A</p>"));
+
+    let tail = r#"
+globalThis.__rustplate.state.items = [{ name: "B" }, { name: "C" }];
+globalThis.__rustplate.flush();
+process.stdout.write(rpSerialize(host));
+"#;
+    let result = run_node(&format!("{DOM_STUB}{}{tail}", hydrated.js));
+    assert!(
+        result.status.success(),
+        "node failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(stdout.contains("<p>B</p>"), "unexpected DOM: {stdout}");
+    assert!(stdout.contains("<p>C</p>"), "unexpected DOM: {stdout}");
+}

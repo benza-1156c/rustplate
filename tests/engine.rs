@@ -1,4 +1,4 @@
-use rustplate::{Fetcher, Renderer, Template};
+use rustplate::{Fetcher, Limits, Renderer, Template};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -705,4 +705,186 @@ fn hydration_state_is_rebuilt_for_every_render() {
     assert!(second.html.contains('>') && second.html.contains('2'));
     assert!(first.program.contains("\"count\":1"));
     assert!(second.program.contains("\"count\":2"));
+}
+
+#[test]
+fn while_loops_until_the_fetcher_stops_returning_true() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct TickFetcher {
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl Fetcher for TickFetcher {
+        fn fetch(&self, _url: &str) -> Result<Value, String> {
+            let call = self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(json!(call < 2))
+        }
+    }
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let renderer = Renderer::builder()
+        .fetcher(Arc::new(TickFetcher {
+            calls: Arc::clone(&calls),
+        }))
+        .build();
+    let template = Template::parse(
+        r#"<template>@while fetch("tick").data
+x
+@end
+</template>"#,
+    )
+    .unwrap();
+
+    assert_eq!(renderer.render(&template, &json!({})).unwrap(), "x\nx\n");
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn while_loops_stop_at_the_iteration_limit() {
+    let template = Template::parse("<template>@while true\nx\n@end\n</template>").unwrap();
+    let renderer = Renderer::builder()
+        .limits(Limits {
+            max_iterations: 3,
+            ..Default::default()
+        })
+        .build();
+
+    let error = renderer.render(&template, &json!({})).unwrap_err();
+    assert!(error.message().contains("`@while` exceeded the loop limit"));
+    assert!(error.message().contains("3"));
+}
+
+#[test]
+fn for_loops_stop_at_the_iteration_limit() {
+    let template = Template::parse(
+        r#"<template>@for item in items
+{{ item }}
+@end
+</template>"#,
+    )
+    .unwrap();
+    let renderer = Renderer::builder()
+        .limits(Limits {
+            max_iterations: 2,
+            ..Default::default()
+        })
+        .build();
+
+    let error = renderer
+        .render(&template, &json!({ "items": [1, 2, 3] }))
+        .unwrap_err();
+    assert!(error.message().contains("`@for` exceeded the loop limit"));
+}
+
+#[test]
+fn for_empty_renders_when_the_array_is_empty() {
+    let template = Template::parse(
+        r#"<template>@for item in items
+{{ item }}
+@empty
+none
+@end
+</template>"#,
+    )
+    .unwrap();
+    let renderer = Renderer::new();
+
+    assert_eq!(
+        renderer.render(&template, &json!({ "items": [] })).unwrap(),
+        "none\n"
+    );
+    assert_eq!(
+        renderer
+            .render(&template, &json!({ "items": ["A"] }))
+            .unwrap(),
+        "A\n"
+    );
+}
+
+#[test]
+fn switch_selects_the_first_matching_case_or_default() {
+    let template = Template::parse(
+        r#"<template>@switch kind
+@case "a"
+A
+@case "b"
+B
+@default
+other
+@end
+</template>"#,
+    )
+    .unwrap();
+    let renderer = Renderer::new();
+
+    assert_eq!(
+        renderer.render(&template, &json!({ "kind": "a" })).unwrap(),
+        "A\n"
+    );
+    assert_eq!(
+        renderer.render(&template, &json!({ "kind": "b" })).unwrap(),
+        "B\n"
+    );
+    assert_eq!(
+        renderer.render(&template, &json!({ "kind": "z" })).unwrap(),
+        "other\n"
+    );
+}
+
+#[test]
+fn for_loops_over_maps_keep_keys_as_the_index() {
+    let template = Template::parse(
+        r#"<script>
+let scores = #{b: 2, a: 1}
+</script><template>@for (score, key) in scores
+{{ key }}={{ score }}
+@end
+</template>"#,
+    )
+    .unwrap();
+
+    assert_eq!(
+        Renderer::new().render(&template, &json!({})).unwrap(),
+        "a=1\nb=2\n"
+    );
+}
+
+#[test]
+fn for_destructures_map_items() {
+    let template = Template::parse(
+        r#"<script>
+let items = [#{ name: "a", age: 1 }, #{ name: "b", age: 2 }]
+</script><template>@for ( { name }, index ) in items
+<p>{{ index }}:{{ name }}</p>
+@end
+</template>"#,
+    )
+    .unwrap();
+
+    assert_eq!(
+        Renderer::new().render(&template, &json!({})).unwrap(),
+        "<p>0:a</p>\n<p>1:b</p>\n"
+    );
+}
+
+#[test]
+fn for_destructuring_rejects_non_map_items() {
+    let template = Template::parse(
+        r#"<script>
+let items = [1]
+</script><template>@for { name } in items
+<p>{{ name }}</p>
+@end
+</template>"#,
+    )
+    .unwrap();
+
+    let error = Renderer::new().render(&template, &json!({})).unwrap_err();
+    assert!(
+        error.message().contains("pattern expects map items"),
+        "{}",
+        error.message()
+    );
+    assert_eq!(error.span().unwrap().line, 3);
 }

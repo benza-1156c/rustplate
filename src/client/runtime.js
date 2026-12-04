@@ -16,6 +16,7 @@ var $rp_queued = false;
 var $rp_ready = false;
 var $rp_mounted = false;
 var $rp_root = null;
+var $rp_max_iterations = 10000;
 
 // ---- values -----------------------------------------------------------
 
@@ -39,6 +40,13 @@ function $rp_str(value) {
 function $rp_iter(value) {
   if (value === null || value === undefined) return [];
   return Array.isArray(value) ? value : [];
+}
+
+// Block loops accept arrays and plain objects, like Rhai's own iteration.
+// Objects keep their keys as the optional index.
+function $rp_each(value) {
+  if (value === null || value === undefined) return [];
+  return value;
 }
 
 function ref(value) {
@@ -192,7 +200,132 @@ function $rp_if(anchor, pick, builders, owned) {
   return handle;
 }
 
-function $rp_for(anchor, items, build, usesIndex, owned) {
+function $rp_for(anchor, items, build, emptyBuild, usesIndex, owned) {
+  var entries = [];
+  var empty = null;
+
+  var handle = {
+    dispose: function() {
+      if (empty) {
+        $rp_remove(empty.nodes);
+        empty.dispose();
+        empty = null;
+      }
+      for (var i = 0; i < entries.length; i++) entries[i].handle.dispose();
+      entries = [];
+    }
+  };
+  if (owned) owned.push(handle);
+
+  function clearEntries() {
+    for (var i = 0; i < entries.length; i++) {
+      $rp_remove(entries[i].handle.nodes);
+      entries[i].handle.dispose();
+    }
+    entries = [];
+  }
+
+  function clearEmpty() {
+    if (!empty) return;
+    $rp_remove(empty.nodes);
+    empty.dispose();
+    empty = null;
+  }
+
+  $rp_effect(function() {
+    var source = items();
+    var keys = null;
+    var list = source;
+    if (!Array.isArray(source)) {
+      if (source === null || source === undefined) {
+        list = [];
+      } else if (typeof source === "object") {
+        keys = Object.keys(source);
+        list = new Array(keys.length);
+        for (var key = 0; key < keys.length; key++) list[key] = source[keys[key]];
+      } else {
+        throw new Error("rustplate: `@for` expects an array or map");
+      }
+    }
+    if (list.length > $rp_max_iterations) {
+      throw new Error("rustplate: `@for` exceeded the loop limit of " + $rp_max_iterations + " iterations");
+    }
+
+    if (list.length === 0) {
+      clearEntries();
+      clearEmpty();
+      if (emptyBuild) {
+        empty = emptyBuild();
+        $rp_insert(anchor, empty.nodes);
+      }
+      return;
+    }
+
+    clearEmpty();
+    var next = [];
+    var index = 0;
+    for (index = 0; index < list.length; index++) {
+      var indexValue = keys ? keys[index] : index;
+      var previous = entries[index];
+      if (previous && previous.item === list[index] && (!usesIndex || previous.index === indexValue)) {
+        next.push(previous);
+        continue;
+      }
+      if (previous) {
+        $rp_remove(previous.handle.nodes);
+        previous.handle.dispose();
+      }
+      next.push({ item: list[index], index: indexValue, handle: build(list[index], indexValue) });
+    }
+    for (index = next.length; index < entries.length; index++) {
+      $rp_remove(entries[index].handle.nodes);
+      entries[index].handle.dispose();
+    }
+    entries = next;
+    $rp_place(anchor, entries);
+  }, owned);
+
+  return handle;
+}
+
+function $rp_switch(anchor, subject, cases, builders, hasDefault, owned) {
+  var current = -1;
+  var child = $rp_nothing;
+
+  var handle = {
+    dispose: function() {
+      $rp_remove(child.nodes);
+      child.dispose();
+      current = -1;
+      child = $rp_nothing;
+    }
+  };
+  if (owned) owned.push(handle);
+
+  $rp_effect(function() {
+    var value = subject();
+    var next = -1;
+    for (var i = 0; i < cases.length; i++) {
+      if (value === cases[i]()) {
+        next = i;
+        break;
+      }
+    }
+    if (next < 0 && hasDefault) next = cases.length;
+
+    if (next === current) return;
+
+    $rp_remove(child.nodes);
+    child.dispose();
+    current = next;
+    child = next < 0 ? $rp_nothing : builders[next]();
+    $rp_insert(anchor, child.nodes);
+  }, owned);
+
+  return handle;
+}
+
+function $rp_while(anchor, condition, build, owned) {
   var entries = [];
 
   var handle = {
@@ -204,26 +337,20 @@ function $rp_for(anchor, items, build, usesIndex, owned) {
   if (owned) owned.push(handle);
 
   $rp_effect(function() {
-    var list = items();
-    var next = [];
-    var index = 0;
-    for (index = 0; index < list.length; index++) {
-      var previous = entries[index];
-      if (previous && previous.item === list[index] && (!usesIndex || previous.index === index)) {
-        next.push(previous);
-        continue;
-      }
-      if (previous) {
-        $rp_remove(previous.handle.nodes);
-        previous.handle.dispose();
-      }
-      next.push({ item: list[index], index: index, handle: build(list[index], index) });
+    for (var i = 0; i < entries.length; i++) {
+      $rp_remove(entries[i].handle.nodes);
+      entries[i].handle.dispose();
     }
-    for (index = next.length; index < entries.length; index++) {
-      $rp_remove(entries[index].handle.nodes);
-      entries[index].handle.dispose();
+    entries = [];
+
+    var iterations = 0;
+    while (condition()) {
+      if (iterations >= $rp_max_iterations) {
+        throw new Error("rustplate: `@while` exceeded the loop limit of " + $rp_max_iterations + " iterations");
+      }
+      iterations++;
+      entries.push({ handle: build() });
     }
-    entries = next;
     $rp_place(anchor, entries);
   }, owned);
 

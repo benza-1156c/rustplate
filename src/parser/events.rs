@@ -26,7 +26,16 @@ fn walk_events(nodes: &mut [Node], events: &mut Vec<EventBinding>) {
                     walk_events(&mut branch.body, events);
                 }
             }
-            Node::For { body, .. } => walk_events(body, events),
+            Node::For { body, empty, .. } => {
+                walk_events(body, events);
+                walk_events(empty, events);
+            }
+            Node::While { body, .. } => walk_events(body, events),
+            Node::Switch { branches, .. } => {
+                for branch in branches {
+                    walk_events(&mut branch.body, events);
+                }
+            }
             Node::Interpolation { .. } => {}
         }
     }
@@ -83,13 +92,14 @@ fn rewrite_events(text: &str, events: &mut Vec<EventBinding>) -> String {
                 .is_some_and(char::is_whitespace) =>
             {
                 match parse_event_attribute(text, position) {
-                    Some((kind, handler, end)) => {
+                    Some((kind, modifiers, handler, end)) => {
                         let id = events.len();
                         output.push_str(&format!("data-rp-on-{kind}=\"{id}\""));
                         events.push(EventBinding {
                             id,
                             kind: kind.to_string(),
                             handler: Expr::new(handler, Span::default()),
+                            modifiers: modifiers.iter().map(|m| m.to_string()).collect(),
                         });
                         position = end;
                     }
@@ -109,10 +119,10 @@ fn rewrite_events(text: &str, events: &mut Vec<EventBinding>) -> String {
     output
 }
 
-/// Parse `@kind="handler"` starting at `at` (the `@`).
+/// Parse `@kind.modifier.modifier="handler"` starting at `at` (the `@`).
 ///
-/// Returns `(kind, handler, end_offset)`.
-fn parse_event_attribute(text: &str, at: usize) -> Option<(&str, &str, usize)> {
+/// Returns `(kind, modifiers, handler, end_offset)`.
+fn parse_event_attribute(text: &str, at: usize) -> Option<(&str, Vec<&str>, &str, usize)> {
     let after_at = at + 1;
     let name_start = after_at;
     let mut position = name_start;
@@ -134,6 +144,46 @@ fn parse_event_attribute(text: &str, at: usize) -> Option<(&str, &str, usize)> {
         return None;
     }
     let kind = &text[name_start..position];
+
+    let mut modifiers = Vec::new();
+    while position < text.len() && text.as_bytes()[position] == b'.' {
+        position += 1;
+        let modifier_start = position;
+        while position < text.len() {
+            let byte = text.as_bytes()[position];
+            if byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' {
+                position += 1;
+            } else {
+                break;
+            }
+        }
+        if position == modifier_start {
+            return None;
+        }
+        let modifier = &text[modifier_start..position];
+        if !matches!(
+            modifier,
+            "stop"
+                | "prevent"
+                | "self"
+                | "once"
+                | "capture"
+                | "passive"
+                | "enter"
+                | "esc"
+                | "escape"
+                | "space"
+                | "tab"
+                | "up"
+                | "down"
+                | "left"
+                | "right"
+                | "delete"
+        ) {
+            return None;
+        }
+        modifiers.push(modifier);
+    }
 
     while position < text.len() && text.as_bytes()[position].is_ascii_whitespace() {
         position += 1;
@@ -161,7 +211,7 @@ fn parse_event_attribute(text: &str, at: usize) -> Option<(&str, &str, usize)> {
             if handler.is_empty() {
                 return None;
             }
-            return Some((kind, handler, position + 1));
+            return Some((kind, modifiers, handler, position + 1));
         }
         position += character.len_utf8();
     }

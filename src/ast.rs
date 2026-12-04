@@ -54,6 +54,8 @@ pub struct EventBinding {
     pub kind: String,
     /// Handler body. It runs in the browser, not in Rhai.
     pub handler: Expr,
+    /// Dot-separated modifiers such as `prevent` or `once`, in source order.
+    pub modifiers: Vec<String>,
 }
 
 /// A parsed template node.
@@ -80,15 +82,39 @@ pub enum Node {
 
     /// `@for item in items` loop.
     For {
-        /// Loop variable name.
+        /// Loop variable name (`__rp_item` for destructuring patterns).
         item: String,
+        /// Optional map/array destructuring pattern, e.g. `{ name, age }`.
+        pattern: Option<Vec<String>>,
         /// Optional zero-based index variable.
         index: Option<String>,
         /// Expression producing the array to iterate.
         iterable: Expr,
         /// Loop body.
         body: Vec<Node>,
+        /// Body of the optional `@empty` continuation.
+        empty: Vec<Node>,
         /// Location of the opening `@for`.
+        span: Span,
+    },
+
+    /// `@switch value` / `@case value` / `@default`.
+    Switch {
+        /// Expression evaluated once per render and compared with each case.
+        subject: Expr,
+        /// Branches in source order; the final `None` condition is `@default`.
+        branches: Vec<Branch>,
+        /// Location of the opening `@switch`.
+        span: Span,
+    },
+
+    /// `@while condition` loop.
+    While {
+        /// Loop condition, re-evaluated before every iteration.
+        condition: Expr,
+        /// Loop body.
+        body: Vec<Node>,
+        /// Location of the opening `@while`.
         span: Span,
     },
 }

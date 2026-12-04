@@ -120,9 +120,9 @@ A file can contain at most one `<script>`, `<template>`, and `<style>` block. Di
 | `@# comment`     | Line comment (must start the line)                                        |
 | `@@if`           | Escapes `@if` so it renders literally                                     |
 
-### Conditionals and loops (`@if`, `@for`)
+### Conditionals and loops (`@if`, `@for`, `@while`, `@switch`)
 
-Every block closes with `@end` (`@endif` and `@endfor` are also accepted):
+Every block closes with `@end` (`@endif`, `@endfor`, and `@endwhile` are also accepted):
 
 ```html
 <template>
@@ -140,11 +140,44 @@ Every block closes with `@end` (`@endif` and `@endfor` are also accepted):
 </template>
 ```
 
+`@for` also supports an `@empty` continuation, map iteration, and `{ name, age }` destructuring. Maps bind the value as the item and the key as the optional index:
+
+```html
+@for (score, key) in scores
+<li>{{ key }}: {{ score }}</li>
+@empty
+<li>No scores yet.</li>
+@end
+
+@for { name, age } in people
+<li>{{ name }} is {{ age }}</li>
+@end
+```
+
+`@while` re-evaluates its condition before every iteration, and `@switch` selects the first matching `@case` (or `@default`):
+
+```html
+@while queue.length > 0
+<button @click="shift(queue)">{{ queue[0] }}</button>
+@end
+
+@switch kind
+@case "a"
+<p>A</p>
+@case "b"
+<p>B</p>
+@default
+<p>Other</p>
+@end
+```
+
 Notes:
 
-- `@for item in list` and `@for (item, index) in list` expect an array. `null` (`()`) iterates zero times; any other non-array value returns a `RenderError`.
+- `@for item in list` and `@for (item, index) in list` accept arrays and maps. `null` (`()`) iterates zero times; any other value returns a `RenderError`.
+- `@for { a, b } in list` destructures each map item; a non-map item is a spanned `RenderError`. Use `@for ({ a, b }, index) in list` when the index is needed too.
+- A single `@for` / `@while` block may run at most `Limits::max_iterations` times per render (default `10_000`). SSR returns a spanned `RenderError`; the generated client throws a clear `Error` instead of freezing. Raise the limit for genuinely large lists.
 - Truthiness: `null`, `false`, `0`, `0.0`, `""`, `[]`, and `{}` are falsy. Everything else is truthy.
-- Template whitespace is preserved verbatim, except directive lines (`@if`, `@else`, `@for`, `@end`) whose entire line and trailing newline are consumed.
+- Template whitespace is preserved verbatim, except directive lines (`@if`, `@else`, `@for`, `@while`, `@switch`, `@case`, `@default`, `@empty`, `@end`) whose entire line and trailing newline are consumed.
 
 ### Attributes and events
 
@@ -156,6 +189,7 @@ Notes:
 ```
 
 - Attributes starting with `@` (`@click`, `@input`, `@submit`, etc.) are extracted by the parser and bound only in the browser via `addEventListener`. **SSR strips all internal event markers before returning HTML.**
+- Event modifiers are supported: `.stop`, `.prevent`, `.self`, `.once`, `.capture`, `.passive`, and key modifiers `.enter`, `.esc`/`.escape`, `.space`, `.tab`, `.up`, `.down`, `.left`, `.right`, `.delete`. They are applied before the handler runs, e.g. `@click.stop.prevent.once="save()"`.
 - `value`, `checked`, `selected`, and `disabled` are updated as DOM properties (`$rp_prop`) on the client so live input state isn't overwritten by attribute writes.
 
 ## `<script>` & Rhai/JS Compatibility

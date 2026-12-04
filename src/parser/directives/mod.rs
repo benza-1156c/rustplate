@@ -28,6 +28,8 @@ use super::sections::LineIndex;
 
 mod for_loop;
 mod if_chain;
+mod switch;
+mod while_loop;
 
 /// The text after `@keyword` on a directive line.
 ///
@@ -101,11 +103,18 @@ macro_rules! block_directives {
 block_directives! {
     "if" => crate::parser::directives::if_chain::IfChain,
     "for" => crate::parser::directives::for_loop::ForLoop,
+    "while" => crate::parser::directives::while_loop::WhileLoop,
+    "switch" => crate::parser::directives::switch::Switch,
 }
 
 /// Keywords that continue the open block instead of opening a new one:
 /// `(keyword, keyword of the directive it belongs to)`.
-const CONTINUATIONS: &[(&str, &str)] = &[("else", "if")];
+const CONTINUATIONS: &[(&str, &str)] = &[
+    ("else", "if"),
+    ("empty", "for"),
+    ("case", "switch"),
+    ("default", "switch"),
+];
 
 fn continuation_owner(keyword: &str) -> Option<&'static str> {
     CONTINUATIONS

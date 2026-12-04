@@ -40,7 +40,10 @@ pub(crate) struct Generated {
 }
 
 /// Build a program without the state snapshot.
-pub(crate) fn program(template: &Template) -> Result<String, crate::RenderError> {
+pub(crate) fn program(
+    template: &Template,
+    max_iterations: usize,
+) -> Result<String, crate::RenderError> {
     let tree = dom::build(&template.nodes);
     let mut generator = Generator::new(&template.events);
     let root = generator.region(&tree, &[]);
@@ -48,6 +51,7 @@ pub(crate) fn program(template: &Template) -> Result<String, crate::RenderError>
     let mut program = String::with_capacity(2048);
     program.push_str("(function(){\n");
 
+    let _ = writeln!(program, "$rp_max_iterations = {max_iterations};");
     let _ = writeln!(program, "$rp_data = {STATE_MARKER};");
     program.push_str("const $rp_state = $rp_state_proxy();\n");
 
@@ -311,9 +315,11 @@ impl<'a> Generator<'a> {
 
             Dom::For {
                 item,
+                pattern,
                 index,
                 iterable,
                 body,
+                empty,
             } => {
                 let anchor = self.next_comment();
                 line(
@@ -326,18 +332,81 @@ impl<'a> Generator<'a> {
                 let uses_index = index
                     .as_ref()
                     .is_some_and(|name| self.uses_identifier(body, name));
+                let destructure = pattern
+                    .as_ref()
+                    .map(|fields| format!("{{ {} }}", fields.join(", ")));
+                let item_param = destructure.as_deref().unwrap_or(item.as_str());
                 let params: Vec<&str> = match index {
-                    Some(index) => vec![item.as_str(), index.as_str()],
-                    None => vec![item.as_str()],
+                    Some(index) => vec![item_param, index.as_str()],
+                    None => vec![item_param],
                 };
                 let build = self.region(body, &params);
+                let empty = if empty.is_empty() {
+                    "null".to_string()
+                } else {
+                    self.region(empty, &[])
+                };
 
                 line(
                     &mut region.code,
                     2,
                     &format!(
-                        "$rp_for({anchor}, function() {{ return $rp_iter({}); }}, {build}, {uses_index}, _owned);",
+                        "$rp_for({anchor}, function() {{ return $rp_each({}); }}, {build}, {empty}, {uses_index}, _owned);",
                         js_expr(iterable)
+                    ),
+                );
+            }
+
+            Dom::Switch { subject, branches } => {
+                let anchor = self.next_comment();
+                line(
+                    &mut region.code,
+                    2,
+                    &format!("const {anchor} = document.createComment(\"\");"),
+                );
+                attach(&mut region.code, parent, &anchor, &mut region.nodes);
+
+                let mut cases = Vec::new();
+                let mut builders = Vec::new();
+                let mut has_default = false;
+                for branch in branches {
+                    match &branch.condition {
+                        Some(condition) => {
+                            cases.push(format!("function() {{ return {}; }}", js_expr(condition)))
+                        }
+                        None => has_default = true,
+                    }
+                    builders.push(self.region(&branch.body, &[]));
+                }
+
+                line(
+                    &mut region.code,
+                    2,
+                    &format!(
+                        "$rp_switch({anchor}, function() {{ return {}; }}, [{}], [{}], {has_default}, _owned);",
+                        js_expr(subject),
+                        cases.join(", "),
+                        builders.join(", ")
+                    ),
+                );
+            }
+
+            Dom::While { condition, body } => {
+                let anchor = self.next_comment();
+                line(
+                    &mut region.code,
+                    2,
+                    &format!("const {anchor} = document.createComment(\"\");"),
+                );
+                attach(&mut region.code, parent, &anchor, &mut region.nodes);
+
+                let build = self.region(body, &[]);
+                line(
+                    &mut region.code,
+                    2,
+                    &format!(
+                        "$rp_while({anchor}, function() {{ return $rp_truthy({}); }}, {build}, _owned);",
+                        js_expr(condition)
                     ),
                 );
             }
@@ -361,14 +430,15 @@ impl<'a> Generator<'a> {
                 }
 
                 Attr::Event { kind, id } => {
-                    let handler = self
-                        .events
-                        .iter()
-                        .find(|event| event.id == *id)
+                    let event = self.events.iter().find(|event| event.id == *id);
+                    let handler = event
                         .map(|event| {
                             let source = transpile_for_loops(event.handler.source.trim());
                             rewrite_methods(&transpile_conditions(&source))
                         })
+                        .unwrap_or_default();
+                    let modifiers = event
+                        .map(|event| event.modifiers.clone())
                         .unwrap_or_default();
                     let listener = self.next_listener();
                     line(
@@ -376,17 +446,58 @@ impl<'a> Generator<'a> {
                         2,
                         &format!("const {listener} = function(event) {{"),
                     );
+
+                    if modifiers.iter().any(|modifier| modifier == "self") {
+                        line(
+                            &mut region.code,
+                            3,
+                            "if (event.target !== event.currentTarget) return;",
+                        );
+                    }
+                    if modifiers.iter().any(|modifier| modifier == "stop") {
+                        line(&mut region.code, 3, "event.stopPropagation();");
+                    }
+                    if modifiers.iter().any(|modifier| modifier == "prevent") {
+                        line(&mut region.code, 3, "event.preventDefault();");
+                    }
+
+                    let keys = key_modifier_values(&modifiers);
+                    if !keys.is_empty() {
+                        let check = keys
+                            .iter()
+                            .map(|key| format!("event.key !== {}", js_string_literal(key)))
+                            .collect::<Vec<_>>()
+                            .join(" && ");
+                        line(&mut region.code, 3, &format!("if ({check}) return;"));
+                    }
+
                     if !handler.is_empty() {
                         for handler_line in handler.lines() {
                             line(&mut region.code, 3, handler_line.trim());
                         }
                     }
                     line(&mut region.code, 2, "};");
+
+                    let mut options = Vec::new();
+                    if modifiers.iter().any(|modifier| modifier == "capture") {
+                        options.push("capture: true");
+                    }
+                    if modifiers.iter().any(|modifier| modifier == "once") {
+                        options.push("once: true");
+                    }
+                    if modifiers.iter().any(|modifier| modifier == "passive") {
+                        options.push("passive: true");
+                    }
+                    let options = if options.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", {{ {} }}", options.join(", "))
+                    };
                     line(
                         &mut region.code,
                         2,
                         &format!(
-                            "{var}.addEventListener({}, {listener});",
+                            "{var}.addEventListener({}, {listener}{options});",
                             js_string_literal(kind)
                         ),
                     );
@@ -444,7 +555,22 @@ impl<'a> Generator<'a> {
             Dom::If { branches } => branches
                 .iter()
                 .any(|branch| self.uses_identifier(&branch.body, name)),
-            Dom::For { body, .. } => self.uses_identifier(body, name),
+            Dom::For { body, empty, .. } => {
+                self.uses_identifier(body, name) || self.uses_identifier(empty, name)
+            }
+            Dom::While { condition, body } => {
+                expr_uses_identifier(condition, name) || self.uses_identifier(body, name)
+            }
+            Dom::Switch { subject, branches } => {
+                expr_uses_identifier(subject, name)
+                    || branches.iter().any(|branch| {
+                        branch
+                            .condition
+                            .as_deref()
+                            .is_some_and(|condition| expr_uses_identifier(condition, name))
+                            || self.uses_identifier(&branch.body, name)
+                    })
+            }
             Dom::Text(_) | Dom::Comment(_) => false,
         })
     }
@@ -478,6 +604,28 @@ impl<'a> Generator<'a> {
         self.names.region += 1;
         format!("_r{index}")
     }
+}
+
+fn key_modifier_values(modifiers: &[String]) -> Vec<&'static str> {
+    let mut keys = Vec::new();
+    for modifier in modifiers {
+        match modifier.as_str() {
+            "enter" => keys.push("Enter"),
+            "esc" | "escape" => keys.push("Escape"),
+            "space" => keys.push(" "),
+            "tab" => keys.push("Tab"),
+            "up" => keys.push("ArrowUp"),
+            "down" => keys.push("ArrowDown"),
+            "left" => keys.push("ArrowLeft"),
+            "right" => keys.push("ArrowRight"),
+            "delete" => {
+                keys.push("Backspace");
+                keys.push("Delete");
+            }
+            _ => {}
+        }
+    }
+    keys
 }
 
 fn line(output: &mut String, indent: usize, text: &str) {

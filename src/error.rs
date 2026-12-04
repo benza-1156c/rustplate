@@ -81,8 +81,30 @@ impl RenderError {
     pub(crate) fn not_iterable(expr: &Expr, value: &Dynamic) -> Self {
         Self::expression_error(
             expr,
-            format!("expected an array (or null), got `{}`", value.type_name()),
+            format!("expected an array or map, got `{}`", value.type_name()),
         )
+    }
+
+    /// A `{ a, b }` loop pattern was applied to a non-map item.
+    pub(crate) fn not_destructure(expr: &Expr, value: &Dynamic) -> Self {
+        Self::expression_error(
+            expr,
+            format!(
+                "a `@for {{ ... }}` pattern expects map items, got `{}`",
+                value.type_name()
+            ),
+        )
+    }
+
+    /// A block loop ran past the configured iteration cap.
+    pub(crate) fn loop_limit(span: Span, keyword: &str, max: usize) -> Self {
+        Self {
+            message: format!(
+                "`@{keyword}` exceeded the loop limit of {max} iterations; guard the condition or raise `Limits::max_iterations`"
+            ),
+            span: Some(span),
+            expression: None,
+        }
     }
 
     /// Human-readable description without the location suffix.

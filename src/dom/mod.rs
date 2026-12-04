@@ -53,14 +53,34 @@ pub(crate) enum Dom {
     },
     /// `@for item in items`.
     For {
-        /// Loop variable name.
+        /// Loop variable name (`__rp_item` for destructuring patterns).
         item: String,
+        /// Optional `{ a, b }` destructuring pattern.
+        pattern: Option<Vec<String>>,
         /// Optional index variable name.
         index: Option<String>,
         /// Expression producing the array.
         iterable: String,
         /// Loop body.
         body: Vec<Dom>,
+        /// Body of the optional `@empty` continuation.
+        empty: Vec<Dom>,
+    },
+
+    /// `@while condition` loop.
+    While {
+        /// Loop condition source.
+        condition: String,
+        /// Loop body.
+        body: Vec<Dom>,
+    },
+
+    /// `@switch value` with `@case` / `@default` branches.
+    Switch {
+        /// Subject expression source.
+        subject: String,
+        /// Branches in source order, the final option being `@default`.
+        branches: Vec<Branch>,
     },
 }
 
@@ -173,17 +193,47 @@ impl Builder {
             }
             Node::For {
                 item,
+                pattern,
                 index,
                 iterable,
                 body,
+                empty,
                 ..
             } => {
                 self.flush_pending();
                 self.append(Dom::For {
                     item: item.clone(),
+                    pattern: pattern.clone(),
                     index: index.clone(),
                     iterable: iterable.source.clone(),
                     body: build(body),
+                    empty: build(empty),
+                });
+            }
+
+            Node::While {
+                condition, body, ..
+            } => {
+                self.flush_pending();
+                self.append(Dom::While {
+                    condition: condition.source.clone(),
+                    body: build(body),
+                });
+            }
+
+            Node::Switch {
+                subject, branches, ..
+            } => {
+                self.flush_pending();
+                self.append(Dom::Switch {
+                    subject: subject.source.clone(),
+                    branches: branches
+                        .iter()
+                        .map(|branch| Branch {
+                            condition: branch.condition.as_ref().map(|cond| cond.source.clone()),
+                            body: build(&branch.body),
+                        })
+                        .collect(),
                 });
             }
         }

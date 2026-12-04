@@ -120,8 +120,8 @@ fn escape_attribute(value: &str) -> String {
 }
 
 /// Build the standalone client program for a template.
-pub(crate) fn program(template: &Template) -> Result<String, RenderError> {
-    codegen::program(template)
+pub(crate) fn program(template: &Template, max_iterations: usize) -> Result<String, RenderError> {
+    codegen::program(template, max_iterations)
 }
 
 /// Finish a hydrated page: fill the snapshot into the program and wrap the

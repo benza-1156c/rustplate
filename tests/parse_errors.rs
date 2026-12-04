@@ -63,6 +63,21 @@ fn malformed_for_is_reported() {
 
     let error = parse_error("<template>@for (item, i, j) in items\nx\n@end</template>");
     assert!(error.message().contains("(item, index)"), "{error}");
+
+    let error = parse_error("<template>@for {name in items\nx\n@end</template>");
+    assert!(error.message().contains("missing `}`"), "{error}");
+
+    let error = parse_error("<template>@for {name, name} in items\nx\n@end</template>");
+    assert!(
+        error.message().contains("duplicate pattern field"),
+        "{error}"
+    );
+
+    let error = parse_error("<template>@for {} in items\nx\n@end</template>");
+    assert!(error.message().contains("at least one field"), "{error}");
+
+    let error = parse_error("<template>@for ({ name }) in items\nx\n@end</template>");
+    assert!(error.message().contains("(item, index)"), "{error}");
 }
 
 #[test]

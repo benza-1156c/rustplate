@@ -9,8 +9,9 @@ the architecture, the invariants, and the places to change things.
 `rustplate` is a small, Vue-like template engine for Rust:
 
 - **Server side**: a template is parsed into a public AST; a Rhai script runs
-  once, then every `{{ expr }}` / `@if` / `@for` expression is evaluated with
-  Rhai and rendered to HTML with escaping on by default.
+  once, then every `{{ expr }}` / `@if` / `@for` / `@while` / `@switch`
+  expression is evaluated with Rhai and rendered to HTML with escaping on by
+  default.
 - **Client side**: the same AST is compiled into a JavaScript program that
   **builds the DOM itself** (`document.createElement`) and patches text nodes
   and attributes in place. No virtual DOM, no `innerHTML` re-render, and no
@@ -23,6 +24,8 @@ The generated client is the SolidJS model:
 3. one **effect per binding**, with **signal tracking** on state keys,
 4. re-run only the effects that read a changed key,
 5. `@if` swaps only its own branch, `@for` reuses item DOM by identity,
+   `@while` rebuilds its guarded body, and every loop is capped by
+   `Limits::max_iterations` on both server and client,
 6. disposing a branch/item disposes its effects.
 
 ## Quick commands
@@ -86,7 +89,9 @@ per-request data never enters a cache and locks are held only for lookups.
 | `src/parser/body.rs` | Line-oriented body scanner; only directives at line start; `find_close`. |
 | `src/parser/directives/mod.rs` | Directive registry: `BlockDirective`, `Header`, `block_directives!`, `@end` / `@else` dispatch. |
 | `src/parser/directives/if_chain.rs` | `@if` / `@else if` / `@else` — a registered directive with one continuation. |
-| `src/parser/directives/for_loop.rs` | `@for` — the reference block directive. |
+| `src/parser/directives/for_loop.rs` | `@for` / `@empty` plus `{ a, b }` destructuring — the reference block directive. |
+| `src/parser/directives/while_loop.rs` | `@while` — condition re-evaluated per iteration. |
+| `src/parser/directives/switch.rs` | `@switch` / `@case` / `@default` — compiles to a branch region. |
 | `src/parser/interpolation.rs` | `{{ }}`, `{{{ }}}`, `{{! comment }}`. |
 | `src/parser/events.rs` | `@click="..."` → internal `data-rp-on-click="<id>"` marker. |
 | `src/events.rs` | Server-side removal of those markers (`strip_event_attributes`, `Cow`: borrows the text when there is nothing to strip). |
@@ -119,8 +124,9 @@ per-request data never enters a cache and locks are held only for lookups.
    state proxy notifies only those effects. Do not reintroduce a global
    `update()` walk.
 5. **Regions own their effects.** A region function returns
-   `{ nodes, dispose }`; `dispose()` calls `$rp_dispose(_owned)`. `@if` and
-   `@for` must dispose replaced children, otherwise effects leak.
+   `{ nodes, dispose }`; `dispose()` calls `$rp_dispose(_owned)`. `@if`,
+   `@switch`, `@for`, and `@while` must dispose replaced children, otherwise
+   effects leak.
 6. **Loop values are captured by closure.** Handlers use loop variables
    directly; never serialize context into attributes.
 7. **Escaping is on by default.** `{{ }}` escapes; `{{{ }}}` is raw and
@@ -248,7 +254,8 @@ Rhai is the embedded, pure-Rust scripting language used **server-side only**:
   `Renderer` and runs on the VM once per render, producing the state snapshot;
   template expressions stay on the AST interpreter because lowering short
   expressions per render costs more than interpreting them;
-- every `{{ expr }}`, `@if cond`, `@for iterable` is evaluated with Rhai;
+- every `{{ expr }}`, `@if cond`, `@for iterable`, `@while cond`, and
+  `@switch subject` is evaluated with Rhai;
 - it provides arrays/maps, functions, sandbox limits
   (`max_operations`, call depth, string/array/map sizes) and no `unsafe`.
 

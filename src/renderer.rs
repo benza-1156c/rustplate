@@ -63,6 +63,13 @@ pub struct Limits {
     pub max_array_size: usize,
     /// Maximum number of entries in a map.
     pub max_map_size: usize,
+    /// Maximum iterations of one `@for` / `@while` block per render.
+    ///
+    /// This is a hard stop, not a sandbox suggestion: an infinite loop in a
+    /// template returns a [`RenderError`] instead of hanging the request. The
+    /// same value is embedded in the generated client program so SSR and
+    /// hydration stop at the same point.
+    pub max_iterations: usize,
 }
 
 impl Default for Limits {
@@ -74,6 +81,7 @@ impl Default for Limits {
             max_string_size: 512 * 1024,
             max_array_size: 10_000,
             max_map_size: 10_000,
+            max_iterations: 10_000,
         }
     }
 }
@@ -209,6 +217,7 @@ impl RendererBuilder {
             expressions: Mutex::new(HashMap::new()),
             scripts: Mutex::new(HashMap::new()),
             hydrations: Mutex::new(Vec::new()),
+            max_iterations: self.limits.max_iterations,
         }
     }
 }
@@ -231,6 +240,8 @@ pub struct Renderer {
     /// Generated client programs, keyed by template equality. Bounded, because
     /// a server usually renders a handful of templates.
     hydrations: Mutex<Vec<(Template, String)>>,
+    /// Iteration cap embedded in generated programs, copied from [`Limits`].
+    max_iterations: usize,
 }
 
 /// How many compiled scripts, expressions and generated programs a
@@ -346,7 +357,7 @@ impl Renderer {
             return Ok(program);
         }
 
-        let program = client::program(template)?;
+        let program = client::program(template, self.max_iterations)?;
         let mut cache = self
             .hydrations
             .lock()
@@ -554,32 +565,122 @@ impl Renderer {
 
                 Node::For {
                     item,
+                    pattern,
                     index,
                     iterable,
                     body,
-                    ..
+                    empty,
+                    span,
                 } => {
                     let value = self.eval(iterable, scope, script)?;
                     if value.is_unit() {
+                        self.render_nodes(empty, scope, output, script)?;
                         continue;
                     }
-                    if !value.is::<Array>() {
+
+                    if value.is::<Array>() {
+                        let items = value.cast::<Array>();
+                        if items.is_empty() {
+                            self.render_nodes(empty, scope, output, script)?;
+                            continue;
+                        }
+
+                        for (position, item_value) in items.into_iter().enumerate() {
+                            if position >= self.max_iterations {
+                                return Err(RenderError::loop_limit(
+                                    *span,
+                                    "for",
+                                    self.max_iterations,
+                                ));
+                            }
+
+                            let pushed = bind_pattern(pattern, item, item_value, iterable, scope)?;
+                            if let Some(index_name) = index {
+                                scope.push(index_name.as_str(), position as i64);
+                            }
+
+                            let result = self.render_nodes(body, scope, output, script);
+
+                            if index.is_some() {
+                                let _ = scope.pop();
+                            }
+                            for _ in 0..pushed {
+                                let _ = scope.pop();
+                            }
+                            result?;
+                        }
+                    } else if value.is::<Map>() {
+                        let entries = value.cast::<Map>();
+                        if entries.is_empty() {
+                            self.render_nodes(empty, scope, output, script)?;
+                            continue;
+                        }
+
+                        for (position, (key, item_value)) in entries.into_iter().enumerate() {
+                            if position >= self.max_iterations {
+                                return Err(RenderError::loop_limit(
+                                    *span,
+                                    "for",
+                                    self.max_iterations,
+                                ));
+                            }
+
+                            let pushed = bind_pattern(pattern, item, item_value, iterable, scope)?;
+                            if let Some(index_name) = index {
+                                scope.push(index_name.as_str(), key.to_string());
+                            }
+
+                            let result = self.render_nodes(body, scope, output, script);
+
+                            if index.is_some() {
+                                let _ = scope.pop();
+                            }
+                            for _ in 0..pushed {
+                                let _ = scope.pop();
+                            }
+                            result?;
+                        }
+                    } else {
                         return Err(RenderError::not_iterable(iterable, &value));
                     }
+                }
 
-                    for (position, item_value) in value.cast::<Array>().into_iter().enumerate() {
-                        scope.push(item.as_str(), item_value);
-                        if let Some(index_name) = index {
-                            scope.push(index_name.as_str(), position as i64);
+                Node::Switch {
+                    subject, branches, ..
+                } => {
+                    let value = self.eval(subject, scope, script)?;
+                    for branch in branches {
+                        let selected = match &branch.condition {
+                            Some(condition) => {
+                                let case = self.eval(condition, scope, script)?;
+                                crate::value::dynamic_to_json(&value)
+                                    == crate::value::dynamic_to_json(&case)
+                            }
+                            None => true,
+                        };
+                        if selected {
+                            self.render_nodes(&branch.body, scope, output, script)?;
+                            break;
                         }
+                    }
+                }
 
-                        let result = self.render_nodes(body, scope, output, script);
-
-                        if index.is_some() {
-                            let _ = scope.pop();
+                Node::While {
+                    condition,
+                    body,
+                    span,
+                } => {
+                    let mut iterations = 0usize;
+                    while is_truthy(&self.eval(condition, scope, script)?) {
+                        if iterations >= self.max_iterations {
+                            return Err(RenderError::loop_limit(
+                                *span,
+                                "while",
+                                self.max_iterations,
+                            ));
                         }
-                        let _ = scope.pop();
-                        result?;
+                        iterations += 1;
+                        self.render_nodes(body, scope, output, script)?;
                     }
                 }
             }
@@ -662,6 +763,31 @@ fn runtime_error(message: impl Into<String>) -> Box<EvalAltResult> {
         Dynamic::from(message),
         Position::NONE,
     ))
+}
+
+/// Push a loop binding, destructuring `{ a, b }` patterns from a map. Returns
+/// how many names were pushed so the caller can pop exactly those.
+fn bind_pattern(
+    pattern: &Option<Vec<String>>,
+    item: &str,
+    value: Dynamic,
+    iterable: &Expr,
+    scope: &mut Scope,
+) -> Result<usize, RenderError> {
+    let Some(fields) = pattern else {
+        scope.push(item, value);
+        return Ok(1);
+    };
+
+    if !value.is::<Map>() {
+        return Err(RenderError::not_destructure(iterable, &value));
+    }
+    let map = value.cast::<Map>();
+    for field in fields {
+        let value = map.get(field.as_str()).cloned().unwrap_or(Dynamic::UNIT);
+        scope.push(field.as_str(), value);
+    }
+    Ok(fields.len())
 }
 
 fn json_type_name(value: &Value) -> &'static str {

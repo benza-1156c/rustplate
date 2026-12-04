@@ -50,7 +50,7 @@ function _r0() {
     _el0.appendChild(_tx1);
     const _cm0 = document.createComment("");
     _el0.appendChild(_cm0);
-    $rp_for(_cm0, function() { return $rp_iter(items); }, _r1, true, _owned);
+    $rp_for(_cm0, function() { return $rp_each(items); }, _r1, null, true, _owned);
     const _tx7 = document.createTextNode("  ");
     _el0.appendChild(_tx7);
     const _tx8 = document.createTextNode("\n");
